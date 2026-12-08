@@ -1,0 +1,13 @@
+# Build artifacts
+__pycache__/
+*.pyc
+*.o
+*.obj
+*.exe
+
+# Engine binaries (large, not source)
+/stockfish.exe
+
+# Python env
+.venv/
+venv/
