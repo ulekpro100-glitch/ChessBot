@@ -318,6 +318,36 @@ def move_accuracy(loss):
     return 100.0 * max(0.0, 1.0 - max(0.0, float(loss)) / 500.0)
 
 
+PIECE_VALUES = {chess.PAWN: 1, chess.KNIGHT: 3, chess.BISHOP: 3,
+                chess.ROOK: 5, chess.QUEEN: 9, chess.KING: 100}
+
+
+def is_brilliant_move(board_before, move):
+    """Heuristic: a non-pawn piece sacrificed (capturable by a cheaper piece)
+    with a check or capture. Eval filter is applied by the caller."""
+    piece = board_before.piece_at(move.from_square)
+    if piece is None or piece.color != chess.WHITE:
+        return False
+    if piece.piece_type in (chess.PAWN, chess.KING):
+        return False
+    after = board_before.copy()
+    try:
+        after.push(move)
+    except Exception:
+        return False
+    moved = after.piece_at(move.to_square)
+    if moved is None:
+        return False
+    attackers = after.attackers(after.turn, move.to_square)
+    if not attackers:
+        return False
+    cheapest = min(PIECE_VALUES[after.piece_at(sq).piece_type] for sq in attackers
+                   if after.piece_at(sq) is not None)
+    if cheapest >= PIECE_VALUES[moved.piece_type]:
+        return False
+    return after.is_check() or board_before.is_capture(move)
+
+
 def compute_analysis(evals, turns):
     """Build move annotations and accuracy from white-POV evals and mover colors."""
     annotations = {}
@@ -875,10 +905,24 @@ def draw_arrow(surface, start_pos, end_pos, color=(255, 255, 0, 180)):
     surface.blit(arrow_surf, (0, 0))
 
 
+def draw_brilliant_badge(screen, square, flipped=False):
+    """Draw a teal '!!' badge at the top-right corner of the piece square."""
+    cx, cy = sq_xy(square, flipped)
+    radius = max(11, int(SQ_SIZE * 0.17))
+    bx = cx + int(SQ_SIZE * 0.28)
+    by = cy - int(SQ_SIZE * 0.28)
+    pygame.draw.circle(screen, (8, 110, 115), (bx, by), radius + 2)
+    pygame.draw.circle(screen, (22, 175, 175), (bx, by), radius)
+    font = get_font(max(9, int(radius * 0.95)), True)
+    surf = font.render("!!", True, (250, 255, 255))
+    screen.blit(surf, (bx - surf.get_width() // 2, by - surf.get_height() // 2))
+
+
 def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=None,
                inspect_moves=None, anim_piece=None, anim_pos=None,
                drag_piece=None, drag_pos=None, drag_from_sq=None,
-               last_move=None, white_time=None, black_time=None):
+               last_move=None, white_time=None, black_time=None,
+               brilliant_square=None):
     font_coord = get_font(max(10, int(SQ_SIZE * 15 / 112)), True)
     font_piece = piece_font(max(28, int(SQ_SIZE * 84 / 112)))
     font_timer = get_font(max(18, int(SQ_SIZE * 28 / 112)), True)
@@ -984,6 +1028,9 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
             draw_text_with_outline(screen, piece_str, font_piece, x, y, (255, 255, 255))
         else:
             screen.blit(font_piece.render(piece_str, True, (0, 0, 0)), (x, y))
+
+    if brilliant_square is not None and board.piece_at(brilliant_square):
+        draw_brilliant_badge(screen, brilliant_square, flipped)
 
     if white_time is not None and black_time is not None:
         b_col = TIMER_RED if (black_time < 20 and board.turn == chess.BLACK) else TIMER_TEXT
@@ -1852,6 +1899,7 @@ def main():
     laser_board = chess.Board()
 
     eval_score = None
+    brilliant_square = None
     eval_gen = 0
     eval_thread = None
     eval_pending = False
@@ -1993,7 +2041,7 @@ def main():
         nonlocal eval_score, eval_pending, load_modal, load_text, load_error
         nonlocal settings_open, review_index, review_gen, review_thread
         nonlocal analysis_thread, advice_text, advice_color, eval_gen
-        nonlocal toast_text, toast_color, toast_until
+        nonlocal toast_text, toast_color, toast_until, brilliant_square
 
         selected_opponent = opponent
         if custom_board is None:
@@ -2055,6 +2103,7 @@ def main():
         laser_board = board.copy()
 
         eval_score = None
+        brilliant_square = None
         eval_pending = True
         eval_gen += 1
         eval_result.update({"gen": eval_gen, "done": False, "score": None})
@@ -2100,6 +2149,7 @@ def main():
         nonlocal board, move_sans, game_state, selected_square, valid_moves
         nonlocal inspect_square, inspect_moves, dragging, drag_piece, drag_from_sq
         nonlocal anim_piece, anim_progress, current_move, promotion_pending
+        nonlocal brilliant_square
         nonlocal promotion_from_sq, promotion_to_sq, paused, timeout_winner
         nonlocal resigned, eval_pending
         if autoplay or queue_mode or promotion_pending:
@@ -2137,6 +2187,7 @@ def main():
         anim_piece = None
         anim_progress = 0.0
         current_move = None
+        brilliant_square = None
         promotion_pending = False
         promotion_from_sq = None
         promotion_to_sq = None
@@ -2832,12 +2883,22 @@ def main():
                     mover_color = board.turn
                     move_to_push = current_move
                     capture = current_is_capture
+                    pre_board = board.copy()
+                    was_brilliant = False
+                    if (mover_color == chess.WHITE and game_state == "ANIMATING_PLAYER"
+                            and not autoplay and not queue_mode
+                            and (eval_score is None or eval_score >= -100)
+                            and is_brilliant_move(pre_board, move_to_push)):
+                        was_brilliant = True
                     try:
                         board.push(move_to_push)
                         move_sans.append(current_move_san)
                     except Exception:
                         move_queue = []
                         move_sans.append("?")
+                    brilliant_square = move_to_push.to_square if was_brilliant else None
+                    if was_brilliant:
+                        toast("Блестящий ход!!", ANN_BRILLIANT, 2.5)
                     if time_limit > 0 and time_inc > 0:
                         if mover_color == chess.WHITE:
                             white_time = min(5999.0, white_time + time_inc)
@@ -3038,6 +3099,7 @@ def main():
                 drag_pos if dragging else None, drag_from_sq, last_move,
                 white_time if time_limit > 0 else None,
                 black_time if time_limit > 0 else None,
+                brilliant_square=brilliant_square if not queue_mode else None,
             )
             for start_sq, end_sq in saved_arrows:
                 draw_arrow(screen, sq_xy(start_sq, flip_board), sq_xy(end_sq, flip_board))

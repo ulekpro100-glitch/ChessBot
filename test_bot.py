@@ -92,6 +92,30 @@ class PureLogicTests(unittest.TestCase):
         self.assertTrue(opp["is_custom"])
 
 
+class BrilliantMoveTests(unittest.TestCase):
+    def test_knight_sacrifice_with_check_is_brilliant(self):
+        board = chess.Board("7k/6pp/8/4N3/8/8/8/4K3 w - - 0 1")
+        self.assertTrue(bot.is_brilliant_move(board, chess.Move.from_uci("e5g6")))
+
+    def test_quiet_pawn_move_is_not_brilliant(self):
+        board = chess.Board()
+        self.assertFalse(bot.is_brilliant_move(board, chess.Move.from_uci("e2e4")))
+
+    def test_king_check_adjacent_is_not_brilliant(self):
+        board = chess.Board("7k/8/8/8/8/8/5Q2/4K3 w - - 0 1")
+        self.assertFalse(bot.is_brilliant_move(board, chess.Move.from_uci("f2f7")))
+
+    def test_brilliant_badge_renders(self):
+        pygame.init()
+        screen = pygame.display.set_mode((bot.WIDTH, bot.HEIGHT))
+        board = chess.Board("7k/6pp/8/4N3/8/8/8/4K3 w - - 0 1")
+        move = chess.Move.from_uci("e5g6")
+        board.push(move)
+        bot.draw_board(screen, board, False, last_move=move,
+                       brilliant_square=move.to_square)
+        self.assertTrue(True)
+
+
 class UiSmokeTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
