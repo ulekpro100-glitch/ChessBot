@@ -37,6 +37,7 @@ from ui_widgets import (
 )
 
 # --- Window / board geometry ---
+VERSION = "1.0.5"
 GAME_SIZE = 900
 BOARD_SIZE = 900
 SIDEBAR_X = BOARD_SIZE
@@ -1496,7 +1497,7 @@ def create_display(fullscreen):
             continue
     if raw is None:
         raw = pygame.display.set_mode(size)
-    pygame.display.set_caption("ChessBot PRO")
+    pygame.display.set_caption(f"ChessBot PRO {VERSION}")
     return Viewport(raw)
 
 
@@ -3042,5 +3043,32 @@ def run_session(screen, clock, engine, is_fullscreen):
         clock.tick(30 if app_state in ("MENU", "POST_GAME") else FPS)
 
 
+def self_test():
+    """Smoke-test a packaged copy without opening a window or changing settings."""
+    os.environ["SDL_VIDEODRIVER"] = "dummy"
+    os.environ["SDL_AUDIODRIVER"] = "dummy"
+    pygame.init()
+    try:
+        display = pygame.display.set_mode((1250, 900))
+        settings = load_settings()
+        draw_menu(display, load_opponents(), settings, 0, (0, 0))
+        SettingsPanel(settings, (215, 30, 820, 840)).draw(display)
+        board = chess.Board()
+        with chess.engine.SimpleEngine.popen_uci(find_engine_path(), timeout=8) as engine:
+            for _ in range(2):
+                reply = engine_move(engine, board, 8, 5, 0.1, 20)
+                if reply.move not in board.legal_moves:
+                    raise RuntimeError("Stockfish returned an illegal move")
+                board.push(reply.move)
+            engine.quit()
+        draw_board(display, board, last_move=board.peek())
+        parse_position_input(export_pgn_text(chess.STARTING_FEN, board.move_stack))
+    finally:
+        pygame.quit()
+
+
 if __name__ == "__main__":
-    main()
+    if sys.argv[1:] == ["--self-test"]:
+        self_test()
+    else:
+        main()

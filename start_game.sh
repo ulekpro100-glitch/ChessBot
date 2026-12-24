@@ -37,4 +37,4 @@ if [ ! -x "$ENGINE" ]; then
     exit 1
 fi
 
-exec "$PY" bot.py
+exec "$PY" bot.py "$@"

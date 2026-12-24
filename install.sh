@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="ulekpro100-glitch/ChessBot"
-TAG="v1.0.0"
+TAG="v1.0.5"
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 
@@ -12,12 +12,14 @@ case "$OS" in
             echo "Unsupported Linux architecture: $ARCH (only x86_64 is available)."
             exit 1
         fi
-        ASSET="ChessBot-v1.0.0-linux-x64.zip"
-        ROOT="ChessBot-v1.0.0-linux-x64"
+        SHA256="248da3f88191df533a217ae839a5e9ade6cb00433ee556b0bd0caf4cfcbc3ca8"
+        ASSET="ChessBot-v1.0.5-linux-x64.zip"
+        ROOT="ChessBot-v1.0.5-linux-x64"
         ;;
     Darwin)
-        ASSET="ChessBot-v1.0.0-macos-universal.zip"
-        ROOT="ChessBot-v1.0.0-macos-universal"
+        SHA256="da154a57b0f782a31985beae9876cfbaf4e92a5eedd1788521a9f4b7c2ce0118"
+        ASSET="ChessBot-v1.0.5-macos-universal.zip"
+        ROOT="ChessBot-v1.0.5-macos-universal"
         ;;
     *)
         echo "Unsupported OS: $OS"
@@ -46,10 +48,25 @@ else
     exit 1
 fi
 
+"$PY" - "$TMP/game.zip" "$SHA256" <<'PYTHON'
+import hashlib, sys
+digest = hashlib.sha256()
+with open(sys.argv[1], "rb") as archive:
+    for block in iter(lambda: archive.read(1024 * 1024), b""):
+        digest.update(block)
+if digest.hexdigest() != sys.argv[2]:
+    sys.exit("ChessBot archive SHA-256 mismatch. Installation stopped.")
+PYTHON
+
 if command -v unzip >/dev/null 2>&1; then
     unzip -q "$TMP/game.zip" -d "$TMP/extract"
 else
     "$PY" -m zipfile -e "$TMP/game.zip" "$TMP/extract"
+fi
+
+if [ ! -f "$TMP/extract/$ROOT/bot.py" ] || [ ! -f "$TMP/extract/$ROOT/stockfish" ]; then
+    echo "Missing ChessBot files in archive." >&2
+    exit 1
 fi
 
 mkdir -p "$INSTALL_DIR"

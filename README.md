@@ -13,9 +13,15 @@
 
 ## Быстрый старт
 
-**Оформление на скриншотах доступно в ветке master.** Для запуска [из исходников](#запуск-из-исходников) установите Python 3.10+ и положите [движок Stockfish](https://stockfishchess.org/download/) рядом с `bot.py`. В Windows назовите его `stockfish.exe` и откройте `start_game.bat`. В Linux и macOS используйте имя `stockfish` и запустите `./start_game.sh`.
+[Скачайте ChessBot v1.0.5](https://github.com/ulekpro100-glitch/ChessBot/releases/tag/v1.0.5) для своей системы или воспользуйтесь [установщиком](#установка). Во все три архива входит Stockfish 19.
 
-Установщики ниже скачивают готовый релиз v1.0.0 с предыдущим интерфейсом.
+| Система | Архив | Как запустить после распаковки |
+|---|---|---|
+| Windows x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.5/ChessBot-v1.0.5-windows-x64.zip) | Откройте `ChessBot.exe`. Устанавливать Python не нужно. |
+| Linux x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.5/ChessBot-v1.0.5-linux-x64.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
+| macOS Intel и Apple Silicon | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.5/ChessBot-v1.0.5-macos-universal.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
+
+В Linux и macOS при первом запуске для установки недостающих зависимостей требуется интернет. Если архиватор не сохранил атрибуты запуска, выполните `chmod +x start_game.sh stockfish` в распакованной папке. Для [запуска из исходников](#запуск-из-исходников) движок скачивается отдельно.
 
 1. В настройках выберите цвет доски — «Нефрит», «Орех» или «Океан».
 2. Выберите соперника, сторону и контроль времени. Нажмите «Начать партию» или Enter.
@@ -40,17 +46,6 @@ curl -fsSL https://raw.githubusercontent.com/ulekpro100-glitch/ChessBot/master/i
 ```
 
 Игра установится в `~/.local/share/ChessBot`, появится команда `chessbot`. Зависимости ставятся автоматически в `.venv` внутри папки игры.
-
-<details>
-<summary>Скачать вручную</summary>
-
-Готовые архивы лежат в [Releases](https://github.com/ulekpro100-glitch/ChessBot/releases/latest):
-
-- **Windows x64** — `ChessBot-v1.0.0-windows-x64.zip`: распаковать и запустить `ChessBot.exe`.
-- **Linux x64** — `ChessBot-v1.0.0-linux-x64.zip`: распаковать и запустить `./start_game.sh`.
-- **macOS Intel + Apple Silicon** — `ChessBot-v1.0.0-macos-universal.zip`: распаковать и запустить `./start_game.sh`.
-
-</details>
 
 ## Возможности
 
@@ -114,7 +109,7 @@ make -j build ARCH=x86-64-modern
 
 ## Запуск из исходников
 
-1. Установите Python 3.10+. Положите бинарный файл Stockfish рядом с `bot.py`, как описано в [быстром старте](#быстрый-старт).
+1. Установите Python 3.10+. Скачайте [Stockfish](https://stockfishchess.org/download/) для своей платформы и поместите рядом с `bot.py` под именем `stockfish.exe` в Windows или `stockfish` в Linux и macOS.
 2. Запустите `start_game.bat` (Windows) или `./start_game.sh` (Linux/macOS) — зависимости установятся из `requirements.txt`.
    Или вручную:
 
@@ -147,6 +142,8 @@ python -m unittest -v
 ```
 
 Для интеграционного теста со Stockfish перед запуском тестов выполните в PowerShell `$env:CHESSBOT_TEST_ENGINE = "1"`.
+
+Проверить установленную игру без открытия окна можно командой `.\ChessBot.exe --self-test` в PowerShell или `./start_game.sh --self-test` в Linux и macOS. При успешной проверке код завершения равен нулю.
 
 ## Лицензия
 

@@ -1,7 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $repo = 'ulekpro100-glitch/ChessBot'
-$tag = 'v1.0.0'
-$asset = 'ChessBot-v1.0.0-windows-x64.zip'
+$tag = 'v1.0.5'
+$asset = 'ChessBot-v1.0.5-windows-x64.zip'
+$expectedHash = 'f81eaf89d55a682a255aafcd128bd1b355efe98c5e6c0acacdec500fcdb3b45d'
 $url = "https://github.com/$repo/releases/download/$tag/$asset"
 
 if ($env:CHESSBOT_INSTALL_DIR) {
@@ -16,20 +17,26 @@ try {
     Write-Host "Downloading ChessBot $tag..."
     $zip = Join-Path $tmp 'game.zip'
     Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+    if ((Get-FileHash -LiteralPath $zip -Algorithm SHA256).Hash -ne $expectedHash) {
+        throw 'ChessBot archive SHA-256 mismatch. Installation stopped.'
+    }
     Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'extract') -Force
-    $src = Get-ChildItem (Join-Path $tmp 'extract') -Directory | Select-Object -First 1
+    $src = Get-Item -LiteralPath (Join-Path $tmp "extract\ChessBot-$tag-windows-x64")
 
-    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
     if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'ChessBot.exe') -PathType Leaf)) {
         throw 'ChessBot.exe is missing from the release archive.'
     }
+    $exe = Join-Path $installDir 'ChessBot.exe'
+    if (Get-Process -Name ChessBot -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
+        throw 'Close ChessBot and run the installer again.'
+    }
+    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
     foreach ($item in Get-ChildItem -LiteralPath $src.FullName -Force) {
         if ($item.Name -in @('settings.json', 'opponents.json', 'games') -and
             (Test-Path -LiteralPath (Join-Path $installDir $item.Name))) { continue }
         Copy-Item -LiteralPath $item.FullName -Destination $installDir -Recurse -Force
     }
 
-    $exe = Join-Path $installDir 'ChessBot.exe'
     $ws = New-Object -ComObject WScript.Shell
     $desktop = [Environment]::GetFolderPath('Desktop')
     $lnk = $ws.CreateShortcut((Join-Path $desktop 'ChessBot.lnk'))
