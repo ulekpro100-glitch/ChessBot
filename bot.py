@@ -40,7 +40,7 @@ WIDTH = BOARD_SIZE + SIDEBAR_W
 REVIEW_WIDTH = WIDTH
 HEIGHT = 900
 SQ_SIZE = BOARD_SIZE // 8
-FPS = 60
+FPS = 120
 
 # --- Colors ---
 WHITE_SQ = (240, 217, 181)
@@ -399,24 +399,38 @@ def init_audio():
         rate, fmt, channels = info
         channels = max(1, int(channels))
 
-        def make_sound(segments):
+        def synthesize(segments):
             samples = array.array("h")
-            for freq, dur, vol in segments:
-                n = int(rate * dur)
+            for freq, dur, vol, decay, noise, bright in segments:
+                n = max(1, int(rate * dur))
                 for i in range(n):
-                    attack = min(1.0, i / max(1, int(rate * 0.008)))
-                    release = min(1.0, (n - i) / max(1, int(rate * 0.03)))
-                    env = attack * release
-                    value = int(32767 * vol * env * math.sin(2.0 * math.pi * freq * i / rate))
+                    t = i / rate
+                    attack = min(1.0, i / max(1, int(rate * 0.003)))
+                    release = min(1.0, (n - i) / max(1, int(rate * 0.012)))
+                    env = attack * release * math.exp(-decay * t)
+                    tone = (math.sin(2.0 * math.pi * freq * t)
+                            + bright * math.sin(4.0 * math.pi * freq * t)
+                            + bright * 0.35 * math.sin(6.0 * math.pi * freq * t))
+                    if noise:
+                        tone += noise * random.uniform(-1.0, 1.0) * math.exp(-decay * 4.0 * t)
+                    value = int(32767 * vol * env * tone / (1.3 + bright))
+                    value = max(-32768, min(32767, value))
                     for _ in range(channels):
                         samples.append(value)
             return pygame.mixer.Sound(buffer=samples.tobytes())
 
         SOUNDS = {
-            "move": make_sound([(440, 0.055, 0.30)]),
-            "capture": make_sound([(260, 0.09, 0.40)]),
-            "check": make_sound([(660, 0.07, 0.35), (880, 0.08, 0.35)]),
-            "end": make_sound([(523, 0.11, 0.35), (659, 0.11, 0.35), (784, 0.16, 0.35)]),
+            "move": synthesize([(210, 0.055, 0.45, 55.0, 0.35, 0.35)]),
+            "capture": synthesize([(120, 0.12, 0.65, 30.0, 0.55, 0.25)]),
+            "check": synthesize([
+                (880, 0.09, 0.40, 26.0, 0.0, 0.25),
+                (1320, 0.13, 0.38, 22.0, 0.0, 0.20),
+            ]),
+            "end": synthesize([
+                (523.25, 0.12, 0.35, 16.0, 0.0, 0.20),
+                (659.25, 0.12, 0.35, 16.0, 0.0, 0.20),
+                (783.99, 0.24, 0.38, 12.0, 0.0, 0.20),
+            ]),
         }
         audio_ready = True
     except Exception:
@@ -1436,13 +1450,27 @@ def find_engine_path():
     return "stockfish.exe"
 
 
+def create_display(fullscreen):
+    flags = pygame.SCALED
+    if fullscreen:
+        flags |= pygame.FULLSCREEN
+    for kwargs in ({"flags": flags, "vsync": 1}, {"flags": flags}, {}):
+        try:
+            surface = pygame.display.set_mode((WIDTH, HEIGHT), **kwargs)
+            pygame.display.set_caption("Шахматы PRO")
+            return surface
+        except Exception:
+            continue
+    return pygame.display.set_mode((WIDTH, HEIGHT))
+
+
 def main():
     global bot_result, white_bot_result, eval_result, hint_result
     global review_result, analysis_state
     pygame.mixer.pre_init(44100, -16, 1, 512)
     pygame.init()
-    screen = pygame.display.set_mode((WIDTH, HEIGHT))
-    pygame.display.set_caption("Шахматы PRO")
+    is_fullscreen = True
+    screen = create_display(is_fullscreen)
     clock = pygame.time.Clock()
     init_audio()
 
@@ -1902,6 +1930,11 @@ def main():
                         pass
                 pygame.quit()
                 sys.exit(0)
+
+            if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
+                is_fullscreen = not is_fullscreen
+                screen = create_display(is_fullscreen)
+                continue
 
             # Settings modal captures all input.
             if app_state == "MENU" and settings_open and settings_panel is not None:
