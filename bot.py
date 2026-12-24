@@ -44,6 +44,7 @@ REVIEW_WIDTH = WIDTH
 HEIGHT = 900
 SQ_SIZE = BOARD_SIZE // 8
 SIDEBAR_OX = 25
+BOARD_X = 0
 UI_SCALE = 1.0
 FPS = 240
 CTRL_MODS = pygame.KMOD_CTRL | pygame.KMOD_META
@@ -55,8 +56,9 @@ MIN_SIDEBAR_W = 350
 
 def set_board_size(size):
     """Move board/sidebar divider; board grows to HEIGHT, sidebar can shrink."""
-    global BOARD_SIZE, SQ_SIZE, SIDEBAR_X, SIDEBAR_W, REVIEW_WIDTH, SIDEBAR_OX
+    global BOARD_SIZE, SQ_SIZE, SIDEBAR_X, SIDEBAR_W, REVIEW_WIDTH, SIDEBAR_OX, BOARD_X
     max_x = WIDTH - MIN_SIDEBAR_W
+    BOARD_X = 0
     x = max(MIN_BOARD_SIZE, min(max_x, int(size)))
     BOARD_SIZE = min(HEIGHT, x)
     SQ_SIZE = BOARD_SIZE // 8
@@ -64,6 +66,12 @@ def set_board_size(size):
     SIDEBAR_W = WIDTH - x
     REVIEW_WIDTH = WIDTH
     SIDEBAR_OX = 25
+
+
+def set_board_offset(collapsed):
+    """Center the board horizontally when the report panel is hidden."""
+    global BOARD_X
+    BOARD_X = (WIDTH - BOARD_SIZE) // 2 if collapsed else 0
 
 
 def set_layout(logical_width, scale):
@@ -477,11 +485,11 @@ def sq_xy(square, flipped=False):
     r = chess.square_rank(square)
     col = 7 - f if flipped else f
     row = r if flipped else 7 - r
-    return col * SQ_SIZE + SQ_SIZE // 2, row * SQ_SIZE + SQ_SIZE // 2
+    return BOARD_X + col * SQ_SIZE + SQ_SIZE // 2, row * SQ_SIZE + SQ_SIZE // 2
 
 
 def xy_sq(x, y, flipped=False):
-    col = max(0, min(7, int(x) // SQ_SIZE))
+    col = max(0, min(7, (int(x) - BOARD_X) // SQ_SIZE))
     row = max(0, min(7, int(y) // SQ_SIZE))
     f = 7 - col if flipped else col
     r = row if flipped else 7 - row
@@ -523,7 +531,7 @@ def get_promotion_buttons():
     btn_w, btn_h = 100, 100
     gap = 20
     total_w = 4 * btn_w + 3 * gap
-    start_x = (BOARD_SIZE - total_w) // 2
+    start_x = BOARD_X + (BOARD_SIZE - total_w) // 2
     start_y = (BOARD_SIZE - btn_h) // 2
     buttons = []
     for i, pt in enumerate([chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT]):
@@ -897,7 +905,7 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
             if is_check and square == king_sq:
                 color = CHECK_SQ
 
-            rect = pygame.Rect(col * SQ_SIZE, row * SQ_SIZE, SQ_SIZE, SQ_SIZE)
+            rect = pygame.Rect(BOARD_X + col * SQ_SIZE, row * SQ_SIZE, SQ_SIZE, SQ_SIZE)
             pygame.draw.rect(screen, color, rect)
 
             if selected_square is not None and square == selected_square:
@@ -980,21 +988,21 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
     if white_time is not None and black_time is not None:
         b_col = TIMER_RED if (black_time < 20 and board.turn == chess.BLACK) else TIMER_TEXT
         b_surf = font_timer.render(format_time(black_time), True, b_col)
-        pygame.draw.rect(screen, TIMER_BG, (10, 10, 124, 42), border_radius=8)
-        screen.blit(b_surf, (22, 15))
+        pygame.draw.rect(screen, TIMER_BG, (BOARD_X + 10, 10, 124, 42), border_radius=8)
+        screen.blit(b_surf, (BOARD_X + 22, 15))
 
         w_col = TIMER_RED if (white_time < 20 and board.turn == chess.WHITE) else TIMER_TEXT
         w_surf = font_timer.render(format_time(white_time), True, w_col)
-        pygame.draw.rect(screen, TIMER_BG, (10, BOARD_SIZE - 52, 124, 42), border_radius=8)
-        screen.blit(w_surf, (22, BOARD_SIZE - 47))
+        pygame.draw.rect(screen, TIMER_BG, (BOARD_X + 10, BOARD_SIZE - 52, 124, 42), border_radius=8)
+        screen.blit(w_surf, (BOARD_X + 22, BOARD_SIZE - 47))
 
 
 def draw_promotion_menu(screen):
     overlay = make_layer(BOARD_SIZE, HEIGHT)
     overlay.fill((0, 0, 0, 150))
-    screen.blit(overlay, (0, 0))
+    screen.blit(overlay, (BOARD_X, 0))
     title = get_font(34, True).render("Выберите фигуру (Esc - отмена)", True, (255, 255, 255))
-    screen.blit(title, (BOARD_SIZE // 2 - title.get_width() // 2, HEIGHT // 2 - 155))
+    screen.blit(title, (BOARD_X + BOARD_SIZE // 2 - title.get_width() // 2, HEIGHT // 2 - 155))
 
     buttons = get_promotion_buttons()
     mouse_pos = pygame.mouse.get_pos()
@@ -1544,7 +1552,7 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
     draw_board(screen, board, flipped=flipped, last_move=last_move)
     overlay = make_layer(BOARD_SIZE, HEIGHT)
     overlay.fill((0, 0, 0, 190))
-    screen.blit(overlay, (0, 0))
+    screen.blit(overlay, (BOARD_X, 0))
 
     bg_x = SIDEBAR_X
     cw = sidebar_content_width()
@@ -1604,11 +1612,11 @@ def draw_laser_sequence(screen, laser_board, elapsed, laser_pawns, king_pixel,
     overlay = make_layer(BOARD_SIZE, HEIGHT)
     overlay.fill((0, 0, 0, 180))
     draw_board(screen, laser_board, flipped=flip_board)
-    screen.blit(overlay, (0, 0))
+    screen.blit(overlay, (BOARD_X, 0))
 
     if elapsed < 2.0:
         text = font_big.render("РЕЖИМ ЛАЗЕРОВ", True, LASER_COLOR)
-        screen.blit(text, (BOARD_SIZE // 2 - text.get_width() // 2, 50))
+        screen.blit(text, (BOARD_X + BOARD_SIZE // 2 - text.get_width() // 2, 50))
         for i, sq in enumerate(laser_pawns):
             if elapsed > 0.2 + i * 0.1:
                 px, py = sq_xy(sq, flip_board)
@@ -1618,27 +1626,27 @@ def draw_laser_sequence(screen, laser_board, elapsed, laser_pawns, king_pixel,
                     explosions.append([px, py, 40])
     elif elapsed < 5.0:
         text = font_big.render("КОРОЛЬ В ПАНИКЕ", True, LASER_COLOR)
-        screen.blit(text, (BOARD_SIZE // 2 - text.get_width() // 2, 50))
+        screen.blit(text, (BOARD_X + BOARD_SIZE // 2 - text.get_width() // 2, 50))
         if random.random() < 0.2:
-            king_pixel[0] = random.randint(100, BOARD_SIZE - 100)
+            king_pixel[0] = random.randint(BOARD_X + 100, BOARD_X + BOARD_SIZE - 100)
             king_pixel[1] = random.randint(100, BOARD_SIZE - 100)
         font_king = piece_font(80)
         king_surf = font_king.render("♚", True, (0, 0, 0))
         screen.blit(king_surf, (king_pixel[0] - 40, king_pixel[1] - 40))
         for _ in range(8):
-            target_x = random.randint(50, BOARD_SIZE - 50)
+            target_x = random.randint(BOARD_X + 50, BOARD_X + BOARD_SIZE - 50)
             target_y = random.randint(50, BOARD_SIZE - 50)
-            start_x = random.choice([0, BOARD_SIZE])
+            start_x = random.choice([BOARD_X, BOARD_X + BOARD_SIZE])
             pygame.draw.line(screen, LASER_GLOW, (start_x, random.randint(0, HEIGHT)),
                              (target_x, target_y), 8)
             pygame.draw.line(screen, LASER_COLOR, (start_x, random.randint(0, HEIGHT)),
                              (target_x, target_y), 3)
     elif elapsed < 8.0:
         text = font_big.render("СДАВАЙСЯ!", True, (100, 255, 100))
-        screen.blit(text, (BOARD_SIZE // 2 - text.get_width() // 2, 50))
+        screen.blit(text, (BOARD_X + BOARD_SIZE // 2 - text.get_width() // 2, 50))
         laser_rect.width = max(60, laser_rect.width - 10)
         laser_rect.height = max(60, laser_rect.height - 10)
-        laser_rect.center = (BOARD_SIZE // 2, HEIGHT // 2)
+        laser_rect.center = (BOARD_X + BOARD_SIZE // 2, HEIGHT // 2)
         pygame.draw.rect(screen, LASER_GLOW, laser_rect, 12)
         pygame.draw.rect(screen, LASER_COLOR, laser_rect, 4)
         font_king = piece_font(80)
@@ -1646,7 +1654,7 @@ def draw_laser_sequence(screen, laser_board, elapsed, laser_pawns, king_pixel,
         screen.blit(king_surf, (laser_rect.centerx - 40, laser_rect.centery - 40))
     else:
         text = font_big.render("ПОБЕДА!", True, (100, 255, 100))
-        screen.blit(text, (BOARD_SIZE // 2 - text.get_width() // 2, 50))
+        screen.blit(text, (BOARD_X + BOARD_SIZE // 2 - text.get_width() // 2, 50))
 
     for exp in explosions:
         pygame.draw.circle(screen, (255, 100, 0), (int(exp[0]), int(exp[1])),
@@ -2220,6 +2228,7 @@ def main():
             if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
                 is_fullscreen = not is_fullscreen
                 screen = create_display(is_fullscreen)
+                set_board_offset(sidebar_collapsed)
                 continue
 
             # Settings modal captures all input.
@@ -2382,6 +2391,7 @@ def main():
                         and panel_toggle_rect().collidepoint(event.pos)):
                     sidebar_collapsed = not sidebar_collapsed
                     sidebar_dragging = False
+                    set_board_offset(sidebar_collapsed)
                     continue
                 if (app_state in ("PLAYING", "REVIEW", "POST_GAME") and sidebar_collapsed
                         and event.pos[0] >= SIDEBAR_X):
@@ -2569,14 +2579,14 @@ def main():
                         continue
 
                     if event.button == 3 and not queue_mode:
-                        if 0 <= y < BOARD_SIZE and 0 <= x < BOARD_SIZE:
+                        if 0 <= y < BOARD_SIZE and BOARD_X <= x < BOARD_X + BOARD_SIZE:
                             arrow_start_sq = xy_sq(x, y, flip_board)
                             arrow_end_sq = arrow_start_sq
                             is_drawing_arrow = True
                         continue
 
                     if event.button == 1:
-                        if 0 <= y < BOARD_SIZE and 0 <= x < BOARD_SIZE:
+                        if 0 <= y < BOARD_SIZE and BOARD_X <= x < BOARD_X + BOARD_SIZE:
                             square = xy_sq(x, y, flip_board)
 
                             if queue_mode:
@@ -2713,7 +2723,7 @@ def main():
                             drag_from_sq = None
                         else:
                             x, y = event.pos
-                            if 0 <= y < BOARD_SIZE and 0 <= x < BOARD_SIZE:
+                            if 0 <= y < BOARD_SIZE and BOARD_X <= x < BOARD_X + BOARD_SIZE:
                                 target_square = xy_sq(x, y, flip_board)
                                 move = next((m for m in valid_moves
                                              if m.to_square == target_square), None)
@@ -2751,7 +2761,7 @@ def main():
                 if app_state == "PLAYING":
                     if is_drawing_arrow:
                         x, y = event.pos
-                        col = max(0, min(7, x // SQ_SIZE))
+                        col = max(0, min(7, (x - BOARD_X) // SQ_SIZE))
                         row = max(0, min(7, y // SQ_SIZE))
                         f = 7 - col if flip_board else col
                         r = row if flip_board else 7 - row
@@ -2880,7 +2890,7 @@ def main():
                                 kx, ky = sq_xy(king_sq, flip_board)
                                 laser_king_pixel = [kx, ky]
                             else:
-                                laser_king_pixel = [BOARD_SIZE // 2, BOARD_SIZE // 2]
+                                laser_king_pixel = [BOARD_X + BOARD_SIZE // 2, BOARD_SIZE // 2]
                             laser_explosions = []
                             laser_rect = pygame.Rect(100, 100, BOARD_SIZE - 200, BOARD_SIZE - 200)
                         else:
@@ -3052,9 +3062,7 @@ def main():
                 msg, msg_col = active_msg, toast_color
             else:
                 msg, msg_col = advice_text, advice_color
-            if sidebar_collapsed:
-                screen.fill(BG_COLOR, pygame.Rect(SIDEBAR_X, 0, SIDEBAR_W, HEIGHT))
-            else:
+            if not sidebar_collapsed:
                 draw_play_sidebar(screen, selected_opponent, move_sans, eval_score,
                                   game_state, paused, autoplay, mouse_pos, msg, msg_col)
             draw_panel_toggle(screen, sidebar_collapsed, mouse_pos)
@@ -3069,12 +3077,25 @@ def main():
         elif app_state == "POST_GAME":
             msg = active_msg or "Ctrl+S — сохранить PGN · C — копировать FEN"
             msg_col = toast_color if active_msg else (165, 165, 175)
-            post_game_buttons = draw_post_game(
-                screen, board, flip_board, post_game_result, post_game_color,
-                analysis_state, mouse_pos, msg, msg_col)
             if sidebar_collapsed:
-                screen.fill(BG_COLOR, pygame.Rect(SIDEBAR_X, 0, SIDEBAR_W, HEIGHT))
+                screen.fill(BG_COLOR)
+                last_move = board.peek() if board.move_stack else None
+                draw_board(screen, board, flip_board, last_move=last_move)
+                overlay = make_layer(BOARD_SIZE, HEIGHT)
+                overlay.fill((0, 0, 0, 190))
+                screen.blit(overlay, (BOARD_X, 0))
+                head = get_font(22, True).render("Партия окончена", True, (185, 185, 195))
+                screen.blit(head, (BOARD_X + BOARD_SIZE // 2 - head.get_width() // 2,
+                                   240))
+                res_font = fit_text(post_game_result, BOARD_SIZE - 120, 44, 18, bold=True)
+                res_surf = res_font.render(post_game_result, True, post_game_color)
+                screen.blit(res_surf, (BOARD_X + BOARD_SIZE // 2 - res_surf.get_width() // 2,
+                                       290))
                 post_game_buttons = []
+            else:
+                post_game_buttons = draw_post_game(
+                    screen, board, flip_board, post_game_result, post_game_color,
+                    analysis_state, mouse_pos, msg, msg_col)
             draw_panel_toggle(screen, sidebar_collapsed, mouse_pos)
 
         elif app_state == "REVIEW":
@@ -3100,9 +3121,7 @@ def main():
                            sq_xy(bm.to_square, flip_board), (255, 235, 70, 210))
             msg = active_msg or "←/→ — листать · клик по ходу · R — назад"
             msg_col = toast_color if active_msg else (165, 165, 175)
-            if sidebar_collapsed:
-                screen.fill(BG_COLOR, pygame.Rect(SIDEBAR_X, 0, SIDEBAR_W, HEIGHT))
-            else:
+            if not sidebar_collapsed:
                 draw_review_sidebar(
                     screen, review_board, move_sans, review_index, analysis_state,
                     review_result, bool(settings.get("show_annotations", True)),

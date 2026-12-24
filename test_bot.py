@@ -134,6 +134,10 @@ class UiSmokeTests(unittest.TestCase):
             bot.set_board_size(9999)
             self.assertEqual(bot.BOARD_SIZE, bot.HEIGHT)
             self.assertEqual(bot.SIDEBAR_W, bot.MIN_SIDEBAR_W)
+            bot.set_board_offset(True)
+            self.assertEqual(bot.BOARD_X, (bot.WIDTH - bot.BOARD_SIZE) // 2)
+            bot.set_board_offset(False)
+            self.assertEqual(bot.BOARD_X, 0)
         finally:
             bot.set_layout(1250, 1.0)
 
