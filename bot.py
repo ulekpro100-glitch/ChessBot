@@ -6,6 +6,7 @@ import math
 import os
 import random
 import re
+import shutil
 import sys
 import threading
 
@@ -45,6 +46,7 @@ SQ_SIZE = BOARD_SIZE // 8
 SIDEBAR_OX = 25
 UI_SCALE = 1.0
 FPS = 240
+CTRL_MODS = pygame.KMOD_CTRL | pygame.KMOD_META
 
 
 def set_layout(logical_width, scale):
@@ -738,7 +740,8 @@ def background_think(board_copy, engine, opponent, my_gen, settings):
                                            time=float(opponent.get("time", 0.2)))
                 result = engine.play(board_copy, limit, info=chess.engine.INFO_SCORE)
                 local_move = result.move
-                local_score = extract_score(result.info)
+                info = result.info or {}
+                local_score = extract_score(info) if "score" in info else None
 
                 if int(settings.get("bot_draw_score", 0) or 0) > 0 and local_move:
                     exclude = []
@@ -755,7 +758,8 @@ def background_think(board_copy, engine, opponent, my_gen, settings):
                                 result = engine.play(board_copy, limit, exclude_moves=exclude,
                                                      info=chess.engine.INFO_SCORE)
                                 local_move = result.move
-                                local_score = extract_score(result.info)
+                                info = result.info or {}
+                                local_score = extract_score(info) if "score" in info else None
                             except Exception:
                                 break
                         else:
@@ -1670,14 +1674,23 @@ def main():
 
     engine_path = find_engine_path()
     if not os.path.exists(engine_path):
-        print("Ошибка: stockfish.exe не найден рядом с bot.py!")
+        resolved = shutil.which(engine_path)
+        if resolved:
+            engine_path = resolved
+    if not os.path.exists(engine_path) and not shutil.which(engine_path):
+        print("Ошибка: Stockfish не найден. Положи stockfish(.exe) рядом с bot.py "
+              "или добавь его в PATH.")
         pygame.quit()
         return
-    engine = chess.engine.SimpleEngine.popen_uci(engine_path)
+    try:
+        engine = chess.engine.SimpleEngine.popen_uci(engine_path)
+    except Exception as exc:
+        print(f"Ошибка запуска Stockfish ({engine_path}): {exc}")
+        pygame.quit()
+        return
 
     settings = load_settings()
     flip_board = bool(settings.get("flip_board", False))
-    sound_enabled = bool(settings.get("sound_enabled", True))
     adaptive_elo = clamp_elo(settings.get("adaptive_elo", 500))
     opponents = load_opponents()
     for opp in opponents:
@@ -1685,6 +1698,7 @@ def main():
             opp.update(adaptive_stats(adaptive_elo))
             opp["elo"] = adaptive_elo
             opp["name"] = f"Адаптивный ({adaptive_elo} ELO)"
+    review_cache = {"key": None, "board": None}
 
     app_state = "MENU"
     selected_opponent = None
@@ -2142,7 +2156,6 @@ def main():
                 if action == "save":
                     settings = save_settings(settings_panel.values())
                     flip_board = bool(settings.get("flip_board", False))
-                    sound_enabled = bool(settings.get("sound_enabled", True))
                     settings_open = False
                     toast("Настройки сохранены", (130, 235, 140), 2.0)
                 elif action == "cancel":
@@ -2167,13 +2180,13 @@ def main():
                     elif event.key == pygame.K_BACKSPACE:
                         load_text = load_text[:-1]
                         load_error = ""
-                    elif event.key == pygame.K_v and (event.mod & pygame.KMOD_CTRL):
+                    elif event.key == pygame.K_v and (event.mod & CTRL_MODS):
                         paste = get_clipboard_text()
                         if paste:
                             load_text = (load_text + paste)[:20000]
                         load_error = ""
                     elif event.unicode and event.unicode.isprintable() and not (
-                            event.mod & (pygame.KMOD_CTRL | pygame.KMOD_ALT)):
+                            event.mod & (CTRL_MODS | pygame.KMOD_ALT)):
                         if len(load_text) < 20000:
                             load_text += event.unicode
                         load_error = ""
@@ -2225,16 +2238,16 @@ def main():
                     elif event.key == pygame.K_END:
                         review_index = len(board.move_stack)
                         request_review()
-                    elif event.key == pygame.K_c and not (event.mod & pygame.KMOD_CTRL):
+                    elif event.key == pygame.K_c and not (event.mod & CTRL_MODS):
                         copy_current_fen()
-                    elif event.key == pygame.K_s and (event.mod & pygame.KMOD_CTRL):
+                    elif event.key == pygame.K_s and (event.mod & CTRL_MODS):
                         save_current_pgn()
                     continue
 
                 if app_state == "POST_GAME":
-                    if event.key == pygame.K_s and (event.mod & pygame.KMOD_CTRL):
+                    if event.key == pygame.K_s and (event.mod & CTRL_MODS):
                         save_current_pgn(post_game_pgn_result)
-                    elif event.key == pygame.K_c and not (event.mod & pygame.KMOD_CTRL):
+                    elif event.key == pygame.K_c and not (event.mod & CTRL_MODS):
                         copy_current_fen()
                     continue
 
@@ -2273,9 +2286,9 @@ def main():
                               (255, 190, 90), 1.5)
                     elif event.key == pygame.K_f:
                         toggle_flip()
-                    elif event.key == pygame.K_c and not (event.mod & pygame.KMOD_CTRL):
+                    elif event.key == pygame.K_c and not (event.mod & CTRL_MODS):
                         copy_current_fen()
-                    elif event.key == pygame.K_s and (event.mod & pygame.KMOD_CTRL):
+                    elif event.key == pygame.K_s and (event.mod & CTRL_MODS):
                         save_current_pgn()
                     continue
 
@@ -2950,12 +2963,17 @@ def main():
 
         elif app_state == "REVIEW":
             screen.fill(BG_COLOR)
-            review_board = chess.Board(start_fen)
-            for move in board.move_stack[:review_index]:
-                try:
-                    review_board.push(move)
-                except Exception:
-                    break
+            cache_key = (id(board), start_fen, review_index)
+            if review_cache["key"] != cache_key:
+                cached_board = chess.Board(start_fen)
+                for move in board.move_stack[:review_index]:
+                    try:
+                        cached_board.push(move)
+                    except Exception:
+                        break
+                review_cache["key"] = cache_key
+                review_cache["board"] = cached_board
+            review_board = review_cache["board"]
             last_move = review_board.peek() if review_board.move_stack else None
             draw_board(screen, review_board, flip_board, last_move=last_move)
             if (review_result.get("done") and review_result.get("best_move")
