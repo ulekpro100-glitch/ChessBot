@@ -29,7 +29,14 @@
 - Настройки: `settings.json` (открываются кнопкой «Настройки» в меню или через `settings_app.py`).
 - Пасхалка: иногда после хода включается «режим лазеров».
 
-## Запуск
+## Скачать
+
+Готовые сборки для Windows, Linux и macOS: [Releases](https://github.com/ulekpro100-glitch/ChessBot/releases/latest).
+
+- Windows: распакуйте архив и запустите `ChessBot.exe`.
+- Linux / macOS: распакуйте архив и запустите `./start_game.sh` (нужен Python 3.10+).
+
+## Запуск из исходников
 
 1. Установите Python 3.10+.
 2. Запустите `start_game.bat` (зависимости установятся из `requirements.txt`).

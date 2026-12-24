@@ -1714,7 +1714,12 @@ def draw_laser_sequence(screen, laser_board, elapsed, laser_pawns, king_pixel,
 # Main application
 # ---------------------------------------------------------------------------
 def find_engine_path():
-    for name in ("stockfish", "stockfish.exe"):
+    names = ["stockfish", "stockfish.exe"]
+    if sys.platform == "darwin":
+        machine = os.uname().machine.lower()
+        arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
+        names.insert(0, f"stockfish-macos-{arch}")
+    for name in names:
         for base in (BASE_DIR, os.getcwd()):
             candidate = os.path.join(base, name)
             if os.path.exists(candidate):
