@@ -117,6 +117,21 @@ class UiSmokeTests(unittest.TestCase):
                 self.assertFalse(time_rect.colliderect(opp_rect))
             self.assertGreater(time_rect.y, max(r.bottom for r, _ in opp_buttons))
 
+    def test_sidebar_resize_updates_layout_and_clamps(self):
+        try:
+            bot.set_layout(1600, 1.2)
+            bot.set_board_size(700)
+            self.assertEqual(bot.SIDEBAR_X, 700)
+            self.assertEqual(bot.SIDEBAR_W, 900)
+            self.assertEqual(bot.SQ_SIZE, 700 // 8)
+            self.assertEqual(bot.sidebar_content_width(), 900 - 2 * bot.SIDEBAR_OX)
+            bot.set_board_size(10)
+            self.assertEqual(bot.BOARD_SIZE, bot.MIN_BOARD_SIZE)
+            bot.set_board_size(9999)
+            self.assertEqual(bot.BOARD_SIZE, bot.HEIGHT)
+        finally:
+            bot.set_layout(1250, 1.0)
+
     def test_scaled_fonts_keep_logical_sizes(self):
         import ui_widgets
         ui_widgets.set_ui_scale(1.0)

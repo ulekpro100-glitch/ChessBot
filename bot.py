@@ -49,14 +49,29 @@ FPS = 240
 CTRL_MODS = pygame.KMOD_CTRL | pygame.KMOD_META
 
 
+MIN_BOARD_SIZE = 600
+MIN_SIDEBAR_W = 350
+
+
+def set_board_size(size):
+    """Resize board and report sidebar, keeping board square and layout valid."""
+    global BOARD_SIZE, SQ_SIZE, SIDEBAR_X, SIDEBAR_W, REVIEW_WIDTH, SIDEBAR_OX
+    max_board = min(HEIGHT, WIDTH - MIN_SIDEBAR_W)
+    BOARD_SIZE = max(MIN_BOARD_SIZE, min(max_board, int(size)))
+    SQ_SIZE = BOARD_SIZE // 8
+    SIDEBAR_X = BOARD_SIZE
+    SIDEBAR_W = WIDTH - BOARD_SIZE
+    REVIEW_WIDTH = WIDTH
+    SIDEBAR_OX = 25
+
+
 def set_layout(logical_width, scale):
     """Set logical layout size and native pixel scale factor."""
     global WIDTH, REVIEW_WIDTH, SIDEBAR_W, SIDEBAR_OX, UI_SCALE
     UI_SCALE = float(scale) if scale and scale > 0 else 1.0
     WIDTH = int(logical_width)
-    SIDEBAR_W = WIDTH - SIDEBAR_X
+    set_board_size(min(HEIGHT, WIDTH - MIN_SIDEBAR_W))
     REVIEW_WIDTH = WIDTH
-    SIDEBAR_OX = max(25, (SIDEBAR_W - 300) // 2)
     set_ui_scale(UI_SCALE)
 
 
@@ -855,9 +870,9 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
                inspect_moves=None, anim_piece=None, anim_pos=None,
                drag_piece=None, drag_pos=None, drag_from_sq=None,
                last_move=None, white_time=None, black_time=None):
-    font_coord = get_font(15, True)
-    font_piece = piece_font(84)
-    font_timer = get_font(28, True)
+    font_coord = get_font(max(10, int(SQ_SIZE * 15 / 112)), True)
+    font_piece = piece_font(max(28, int(SQ_SIZE * 84 / 112)))
+    font_timer = get_font(max(18, int(SQ_SIZE * 28 / 112)), True)
     if valid_moves is None:
         valid_moves = []
     if inspect_moves is None:
@@ -969,8 +984,8 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
 
         w_col = TIMER_RED if (white_time < 20 and board.turn == chess.WHITE) else TIMER_TEXT
         w_surf = font_timer.render(format_time(white_time), True, w_col)
-        pygame.draw.rect(screen, TIMER_BG, (10, HEIGHT - 52, 124, 42), border_radius=8)
-        screen.blit(w_surf, (22, HEIGHT - 47))
+        pygame.draw.rect(screen, TIMER_BG, (10, BOARD_SIZE - 52, 124, 42), border_radius=8)
+        screen.blit(w_surf, (22, BOARD_SIZE - 47))
 
 
 def draw_promotion_menu(screen):
@@ -1232,10 +1247,23 @@ REVIEW_ROW_H = 28
 REVIEW_VISIBLE = 13
 
 
+def sidebar_content_width():
+    return max(260, SIDEBAR_W - 2 * SIDEBAR_OX)
+
+
+def draw_divider(screen, mouse_pos):
+    near = abs(mouse_pos[0] - SIDEBAR_X) <= 7
+    color = (160, 170, 205) if near else (90, 90, 100)
+    pygame.draw.line(screen, color, (SIDEBAR_X, 0), (SIDEBAR_X, HEIGHT), 4 if near else 2)
+    if near:
+        pygame.draw.circle(screen, color, (SIDEBAR_X, HEIGHT // 2), 5)
+
+
 def get_play_buttons():
     x0 = SIDEBAR_X + SIDEBAR_OX
-    colw, gap = 144, 12
-    w = 300
+    cw = sidebar_content_width()
+    gap = 12
+    colw = (cw - gap) // 2
     y = PLAY_BUTTONS_Y
     return {
         "undo": pygame.Rect(x0, y, colw, 46),
@@ -1244,13 +1272,15 @@ def get_play_buttons():
         "flip": pygame.Rect(x0 + colw + gap, y + 56, colw, 46),
         "fen": pygame.Rect(x0, y + 112, colw, 46),
         "pgn": pygame.Rect(x0 + colw + gap, y + 112, colw, 46),
-        "resign": pygame.Rect(x0, y + 168, w, 48),
+        "resign": pygame.Rect(x0, y + 168, cw, 48),
     }
 
 
 def get_review_buttons():
     x0 = SIDEBAR_X + SIDEBAR_OX
-    colw, gap = 144, 12
+    cw = sidebar_content_width()
+    gap = 12
+    colw = (cw - gap) // 2
     y = 694
     return {
         "next_mistake": pygame.Rect(x0, y, colw, 46),
@@ -1263,8 +1293,10 @@ def get_review_buttons():
 def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, paused,
                       autoplay, mouse_pos, message, message_color):
     bg_x = SIDEBAR_X
+    cw = sidebar_content_width()
+    inner_w = cw - 25
     pygame.draw.rect(screen, SIDEBAR_COLOR, (bg_x, 0, SIDEBAR_W, HEIGHT))
-    pygame.draw.line(screen, (90, 90, 100), (bg_x, 0), (bg_x, HEIGHT), 2)
+    draw_divider(screen, mouse_pos)
     x0 = SIDEBAR_X + SIDEBAR_OX
 
     title = get_font(28, True).render("Партия", True, (255, 255, 255))
@@ -1273,13 +1305,13 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
     if opponent and opponent.get("is_custom"):
         opp_name = (f"Свой уровень: Skill {int(opponent.get('skill', 10))}, "
                     f"глубина {int(opponent.get('depth', 8))}")
-    font_opp = fit_text(opp_name, 300, 16, 11, bold=True)
+    font_opp = fit_text(opp_name, inner_w, 16, 11, bold=True)
     screen.blit(font_opp.render(opp_name, True, (190, 190, 200)), (x0 + 25, 50))
 
     score_text = f"Оценка: {format_eval(eval_score)}"
     screen.blit(get_font(23, True).render(score_text, True, sel_color(eval_score)),
                 (x0 + 25, 74))
-    draw_eval_bar(screen, pygame.Rect(x0 + 25, 108, 300, 16), eval_score)
+    draw_eval_bar(screen, pygame.Rect(x0 + 25, 108, inner_w, 16), eval_score)
 
     if paused:
         status, status_col = "|| ПАУЗА", ORANGE_BTN_HOVER
@@ -1296,7 +1328,7 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
     if autoplay:
         status += "  ·  АВТО-ИГРА"
         status_col = AUTO_COLOR
-    screen.blit(fit_text(status, 300, 16, 11, bold=True).render(status, True, status_col),
+    screen.blit(fit_text(status, inner_w, 16, 11, bold=True).render(status, True, status_col),
                 (x0 + 25, 132))
 
     # Moves list: 13 full-move rows (26 half-moves) per page.
@@ -1314,21 +1346,22 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
             i_black = pair * 2 + 1
             if (i_white == len(move_sans) - 1) or (i_black == len(move_sans) - 1):
                 pygame.draw.rect(screen, (62, 62, 72),
-                                 (x0 - 9, y - 2, 318, 26), border_radius=4)
+                                 (x0 - 9, y - 2, cw + 18, 26), border_radius=4)
             screen.blit(get_font(14, True).render(f"{pair + 1}.", True, (140, 140, 150)),
                         (x0 + 22, y + 2))
+            colw = (cw - 58) // 2
             if i_white < len(move_sans):
                 white_last = (i_white == len(move_sans) - 1)
                 san = move_sans[i_white]
-                screen.blit(fit_text(san, 105, 16, 11, bold=True).render(
+                screen.blit(fit_text(san, max(60, colw - 12), 16, 11, bold=True).render(
                     san, True, (255, 255, 120) if white_last else (225, 225, 225)),
                     (x0 + 58, y))
             if i_black < len(move_sans):
                 black_last = (i_black == len(move_sans) - 1)
                 san = move_sans[i_black]
-                screen.blit(fit_text(san, 110, 16, 11, bold=True).render(
+                screen.blit(fit_text(san, max(60, colw - 12), 16, 11, bold=True).render(
                     san, True, (255, 255, 120) if black_last else (225, 225, 225)),
-                    (x0 + 178, y))
+                    (x0 + 58 + colw, y))
 
     buttons = get_play_buttons()
     pause_label = "Продолжить (P)" if paused else "Пауза (P)"
@@ -1348,7 +1381,7 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
                 mouse_pos, max_size=18, min_size=12)
 
     font_msg = get_font(15)
-    lines = wrap_text(message, font_msg, 300, 4)
+    lines = wrap_text(message, font_msg, inner_w, 4)
     for idx, line in enumerate(lines):
         surf = font_msg.render(line, True, message_color)
         screen.blit(surf, (x0 + 25, 788 + idx * 21))
@@ -1357,13 +1390,16 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
 def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_state,
                         review_result, show_annotations, mouse_pos, message, message_color):
     bg_x = SIDEBAR_X
+    cw = sidebar_content_width()
+    inner_w = cw - 25
     pygame.draw.rect(screen, SIDEBAR_COLOR, (bg_x, 0, SIDEBAR_W, HEIGHT))
-    pygame.draw.line(screen, (90, 90, 100), (bg_x, 0), (bg_x, HEIGHT), 2)
+    draw_divider(screen, mouse_pos)
     x0 = SIDEBAR_X + SIDEBAR_OX
 
     title = get_font(28, True).render("Разбор партии", True, (255, 255, 255))
     screen.blit(title, (x0 + 25, 16))
-    instr = get_font(14).render("← / → ходы · клик по списку · R назад", True, (180, 180, 190))
+    instr_text = "← / → ходы · клик по списку · R назад"
+    instr = fit_text(instr_text, inner_w, 14, 10).render(instr_text, True, (180, 180, 190))
     screen.blit(instr, (x0 + 25, 56))
 
     total = len(move_sans)
@@ -1376,9 +1412,10 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
                                 current_pair - REVIEW_VISIBLE // 2))
     end_pair = min(total_pairs, start_pair + REVIEW_VISIBLE)
     annotations = analysis_state.get("annotations", {}) if show_annotations else {}
+    colw = (cw - 56) // 2
     for pair in range(start_pair, end_pair):
         y = REVIEW_MOVES_Y + (pair - start_pair) * REVIEW_ROW_H
-        row_rect = pygame.Rect(x0 - 9, y - 2, 318, REVIEW_ROW_H - 2)
+        row_rect = pygame.Rect(x0 - 9, y - 2, cw + 18, REVIEW_ROW_H - 2)
         i_white = pair * 2
         i_black = pair * 2 + 1
         is_current_pair = any(idx == review_index - 1 for idx in (i_white, i_black))
@@ -1392,24 +1429,27 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
         if i_white < total:
             san = move_sans[i_white]
             color = (255, 255, 110) if i_white == review_index - 1 else (220, 220, 220)
-            screen.blit(fit_text(san, 100, 16, 11, bold=True).render(san, True, color),
-                        (x0 + 56, y))
+            screen.blit(fit_text(san, max(56, colw - 28), 16, 11, bold=True).render(
+                san, True, color), (x0 + 56, y))
             ann = annotations.get(i_white, "")
             if ann:
                 screen.blit(get_font(16, True).render(
-                    ann, True, ANN_COLORS.get(ann, (220, 220, 220))), (x0 + 132, y))
+                    ann, True, ANN_COLORS.get(ann, (220, 220, 220))),
+                    (x0 + 56 + max(56, colw - 28) + 8, y))
         if i_black < total:
             san = move_sans[i_black]
             color = (255, 255, 110) if i_black == review_index - 1 else (220, 220, 220)
-            screen.blit(fit_text(san, 110, 16, 11, bold=True).render(san, True, color),
-                        (x0 + 178, y))
+            black_x = x0 + 56 + colw
+            screen.blit(fit_text(san, max(56, colw - 36), 16, 11, bold=True).render(
+                san, True, color), (black_x, y))
             ann = annotations.get(i_black, "")
             if ann:
                 screen.blit(get_font(16, True).render(
-                    ann, True, ANN_COLORS.get(ann, (220, 220, 220))), (x0 + 262, y))
+                    ann, True, ANN_COLORS.get(ann, (220, 220, 220))),
+                    (black_x + max(56, colw - 36) + 8, y))
 
     evals = analysis_state.get("evals", [])
-    graph_rect = pygame.Rect(x0 + 25, 458, 300, 86)
+    graph_rect = pygame.Rect(x0 + 25, 458, inner_w, 86)
     draw_eval_graph(screen, graph_rect, evals, review_index)
 
     rv_matches = review_result.get("done") and review_result.get("index") == review_index
@@ -1428,7 +1468,7 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
         except Exception:
             best_san = best_move.uci()
     best_text = f"Лучший ход: {best_san}" if best_san else "Лучший ход: …"
-    screen.blit(fit_text(best_text, 300, 18, 11, bold=True).render(best_text, True, (120, 205, 255)),
+    screen.blit(fit_text(best_text, inner_w, 18, 11, bold=True).render(best_text, True, (120, 205, 255)),
                 (x0 + 25, 594))
 
     accuracy = analysis_state.get("accuracy", {}) or {}
@@ -1438,7 +1478,7 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
     if w_acc is not None or b_acc is not None:
         acc_text = (f"Точность: белые {w_acc if w_acc is not None else '—'}% · "
                     f"чёрные {b_acc if b_acc is not None else '—'}%")
-    screen.blit(fit_text(acc_text, 300, 16, 11, bold=True).render(acc_text, True, (205, 205, 215)),
+    screen.blit(fit_text(acc_text, inner_w, 16, 11, bold=True).render(acc_text, True, (205, 205, 215)),
                 (x0 + 25, 624))
 
     if analysis_state.get("running"):
@@ -1447,7 +1487,7 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
         status, status_col = "Анализ партии готов", (130, 235, 140)
     else:
         status, status_col = "Анализ не запущен", (150, 150, 160)
-    screen.blit(fit_text(status, 300, 15, 11, bold=True).render(status, True, status_col),
+    screen.blit(fit_text(status, inner_w, 15, 11, bold=True).render(status, True, status_col),
                 (x0 + 25, 654))
 
     buttons = get_review_buttons()
@@ -1463,7 +1503,7 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
                 mouse_pos, max_size=17, min_size=11)
 
     font_msg = get_font(14)
-    lines = wrap_text(message, font_msg, 300, 4)
+    lines = wrap_text(message, font_msg, inner_w, 4)
     for idx, line in enumerate(lines):
         screen.blit(font_msg.render(line, True, message_color), (x0 + 25, 812 + idx * 20))
 
@@ -1478,17 +1518,19 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
     screen.blit(overlay, (0, 0))
 
     bg_x = SIDEBAR_X
+    cw = sidebar_content_width()
+    inner_w = cw - 25
     pygame.draw.rect(screen, SIDEBAR_COLOR, (bg_x, 0, SIDEBAR_W, HEIGHT))
-    pygame.draw.line(screen, (90, 90, 100), (bg_x, 0), (bg_x, HEIGHT), 2)
+    draw_divider(screen, mouse_pos)
     x0 = SIDEBAR_X + SIDEBAR_OX
 
     head = get_font(20, True).render("Партия окончена", True, (170, 170, 180))
-    screen.blit(head, (x0 + (300 - head.get_width()) // 2, 44))
-    title_rect = pygame.Rect(x0 - 9, 92, 318, 86)
+    screen.blit(head, (x0 + (cw - head.get_width()) // 2, 44))
+    title_rect = pygame.Rect(x0 - 9, 92, cw + 18, 86)
     draw_fitted_text(screen, result_text, title_rect, result_color, max_size=36, min_size=16)
 
     buttons = []
-    btn_w, btn_h = 300, 54
+    btn_w, btn_h = cw - 25, 54
     bx = x0 + 25
     by = 200
     specs = [
@@ -1516,11 +1558,11 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
         if w_acc is not None or b_acc is not None:
             acc = (f"Точность: белые {w_acc if w_acc is not None else '—'}% · "
                    f"чёрные {b_acc if b_acc is not None else '—'}%")
-            surf = fit_text(acc, 300, 16, 11, bold=True).render(acc, True, (205, 205, 215))
+            surf = fit_text(acc, inner_w, 16, 11, bold=True).render(acc, True, (205, 205, 215))
             screen.blit(surf, (x0 + 25, by + 8))
 
     font_msg = get_font(14)
-    lines = wrap_text(message, font_msg, 300, 4)
+    lines = wrap_text(message, font_msg, inner_w, 4)
     for idx, line in enumerate(lines):
         screen.blit(font_msg.render(line, True, message_color), (x0 + 25, 820 + idx * 20))
 
@@ -1726,6 +1768,8 @@ def main():
     drag_from_sq = None
     drag_pos = (0, 0)
     drag_start_pos = (0, 0)
+    sidebar_dragging = False
+    sidebar_cursor_we = False
 
     promotion_pending = False
     promotion_from_sq = None
@@ -2304,6 +2348,10 @@ def main():
                 continue
 
             elif event.type == pygame.MOUSEBUTTONDOWN:
+                if (event.button == 1 and app_state in ("PLAYING", "REVIEW", "POST_GAME")
+                        and abs(event.pos[0] - SIDEBAR_X) <= 7):
+                    sidebar_dragging = True
+                    continue
                 if app_state == "MENU":
                     if event.button == 1:
                         handled = False
@@ -2402,7 +2450,9 @@ def main():
                             row = (event.pos[1] - REVIEW_MOVES_Y) // REVIEW_ROW_H
                             pair = start_pair + row
                             if 0 <= pair < total_pairs:
-                                idx = pair * 2 if event.pos[0] < SIDEBAR_X + SIDEBAR_OX + 170 else pair * 2 + 1
+                                cw = sidebar_content_width()
+                                split_x = SIDEBAR_X + SIDEBAR_OX + 56 + (cw - 56) // 2 - 8
+                                idx = pair * 2 if event.pos[0] < split_x else pair * 2 + 1
                                 if idx >= total:
                                     idx = pair * 2
                                 if idx < total:
@@ -2583,6 +2633,10 @@ def main():
                         continue
 
             elif event.type == pygame.MOUSEBUTTONUP:
+                if event.button == 1 and sidebar_dragging:
+                    sidebar_dragging = False
+                    set_board_size(event.pos[0])
+                    continue
                 if app_state == "PLAYING":
                     if event.button == 2 and queue_mode:
                         queue_mode = False
@@ -2653,6 +2707,9 @@ def main():
                             drag_from_sq = None
 
             elif event.type == pygame.MOUSEMOTION:
+                if sidebar_dragging:
+                    set_board_size(event.pos[0])
+                    continue
                 if app_state == "PLAYING":
                     if is_drawing_arrow:
                         x, y = event.pos
@@ -2900,6 +2957,17 @@ def main():
 
         # ---- Rendering ----
         mouse_pos = pygame.mouse.get_pos()
+        can_resize = min(HEIGHT, WIDTH - MIN_SIDEBAR_W) > MIN_BOARD_SIZE
+        hover_divider = (app_state in ("PLAYING", "REVIEW", "POST_GAME")
+                         and abs(mouse_pos[0] - SIDEBAR_X) <= 7)
+        want_we = can_resize and (sidebar_dragging or hover_divider)
+        if want_we != sidebar_cursor_we:
+            try:
+                pygame.mouse.set_cursor(
+                    pygame.SYSTEM_CURSOR_SIZEWE if want_we else pygame.SYSTEM_CURSOR_ARROW)
+            except Exception:
+                pass
+            sidebar_cursor_we = want_we
         active_msg = active_toast()
 
         if app_state == "MENU":
