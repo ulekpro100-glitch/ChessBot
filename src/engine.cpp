@@ -106,6 +106,10 @@ Engine::Engine(std::optional<std::filesystem::path> path) :
 
     options.add("Skill Level", Option(20, 0, 20));
 
+    // Root-side contempt: how strongly the engine prefers a win over a draw.
+    // 0 = neutral (stock Stockfish behaviour), 100 = very aggressive.
+    options.add("Draw Score", Option(0, 0, 100));
+
     options.add("Move Overhead", Option(10, 0, 5000));
 
     options.add("nodestime", Option(0, 0, 10000));

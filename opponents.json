@@ -1,0 +1,99 @@
+[
+    {
+        "elo": 100,
+        "name": "Sleepy Kitten",
+        "blunder": 0.8,
+        "skill": 0,
+        "depth": 1,
+        "time": 0.01
+    },
+    {
+        "elo": 200,
+        "name": "Curious Puppy",
+        "blunder": 0.7,
+        "skill": 0,
+        "depth": 1,
+        "time": 0.05
+    },
+    {
+        "elo": 300,
+        "name": "Fluffy Paw",
+        "blunder": 0.6,
+        "skill": 0,
+        "depth": 1,
+        "time": 0.1
+    },
+    {
+        "elo": 400,
+        "name": "Angry Goose",
+        "blunder": 0.5,
+        "skill": 0,
+        "depth": 2,
+        "time": 0.1
+    },
+    {
+        "elo": 500,
+        "name": "Street Cat",
+        "blunder": 0.4,
+        "skill": 1,
+        "depth": 2,
+        "time": 0.15
+    },
+    {
+        "elo": 600,
+        "name": "Sly Fox",
+        "blunder": 0.3,
+        "skill": 2,
+        "depth": 3,
+        "time": 0.15
+    },
+    {
+        "elo": 700,
+        "name": "Wise Owl",
+        "blunder": 0.2,
+        "skill": 3,
+        "depth": 4,
+        "time": 0.2
+    },
+    {
+        "elo": 800,
+        "name": "Wolf Pack",
+        "blunder": 0.15,
+        "skill": 4,
+        "depth": 5,
+        "time": 0.2
+    },
+    {
+        "elo": 900,
+        "name": "Little Tiger",
+        "blunder": 0.1,
+        "skill": 5,
+        "depth": 5,
+        "time": 0.25
+    },
+    {
+        "elo": 1000,
+        "name": "Bear Boss",
+        "blunder": 0.05,
+        "skill": 6,
+        "depth": 6,
+        "time": 0.3
+    },
+    {
+        "elo": 9999,
+        "name": "Mittens",
+        "blunder": 0.0,
+        "skill": 20,
+        "depth": 20,
+        "time": 2.0
+    },
+    {
+        "elo": 500,
+        "name": "Адаптивный (500 ELO)",
+        "blunder": 0.4,
+        "skill": 1,
+        "depth": 2,
+        "time": 0.15,
+        "is_adaptive": true
+    }
+]

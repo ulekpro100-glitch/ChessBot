@@ -132,6 +132,25 @@ void update_correction_history(const Position& pos,
 
 // Add a small random component to draw evaluations to avoid 3-fold blindness
 Value value_draw(usize nodes) { return VALUE_DRAW - 1 + Value(nodes & 0x2); }
+
+// Root-side contempt. When enabled, a draw is scored as a small positive value
+// for the side to move, so the engine prefers any non-draw result over a draw.
+// The bonus is expressed in internal evaluation units and is scaled by the
+// "Draw Score" option (0 = neutral, 100 = strongest).
+constexpr int ContemptBase = 12;
+
+Value contempt_value(int drawScore, Color stm) {
+    assert(drawScore >= 0 && drawScore <= 100);
+    if (drawScore == 0)
+        return VALUE_DRAW;
+
+    // Scale the option linearly into a centipawn-sized bonus.
+    int bonus = ContemptBase * drawScore / 100;
+
+    // The bonus always favours the side to move, which at draw-detection points
+    // is the side that would have to accept the draw.
+    return stm == WHITE ? VALUE_DRAW + bonus : VALUE_DRAW - bonus;
+}
 Value value_to_tt(Value v, int ply);
 Value value_from_tt(Value v, int ply, int r50c);
 void  update_continuation_histories(Stack* ss, Piece pc, Square to, int bonus);
@@ -736,7 +755,7 @@ Value Search::Worker::search(
     // Check if we have an upcoming move that draws by repetition
     if (!rootNode && alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply))
     {
-        alpha = value_draw(nodes);
+        alpha = std::max(value_draw(nodes), contempt_value(drawScore, pos.side_to_move()));
         if (alpha >= beta)
             return alpha;
     }
@@ -787,7 +806,14 @@ Value Search::Worker::search(
         // Step 2. Check for aborted search or immediate draw
         if (threads.stop.load(std::memory_order_relaxed) || pos.is_draw(ss->ply)
             || ss->ply >= MAX_PLY)
-            return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : value_draw(nodes);
+        {
+            if (ss->ply >= MAX_PLY && !ss->inCheck)
+                return evaluate(pos);
+
+            // A draw is scored with contempt so the engine prefers a decisive result
+            return std::max(value_draw(nodes),
+                            contempt_value(drawScore, pos.side_to_move()));
+        }
 
         // Step 3. Mate distance pruning. Even if we mate at the next move our score
         // would be at best mate_in(ss->ply + 1), but if alpha is already bigger because
@@ -1661,7 +1687,7 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
     // Check if we have an upcoming move that draws by repetition
     if (alpha < VALUE_DRAW && pos.upcoming_repetition(ss->ply))
     {
-        alpha = value_draw(nodes);
+        alpha = std::max(value_draw(nodes), contempt_value(drawScore, pos.side_to_move()));
         if (alpha >= beta)
             return alpha;
     }
@@ -1692,7 +1718,12 @@ Value Search::Worker::qsearch(Position& pos, Stack* ss, Value alpha, Value beta)
 
     // Step 2. Check for an immediate draw or maximum ply reached
     if (pos.is_draw(ss->ply) || ss->ply >= MAX_PLY)
-        return (ss->ply >= MAX_PLY && !ss->inCheck) ? evaluate(pos) : VALUE_DRAW;
+    {
+        if (ss->ply >= MAX_PLY && !ss->inCheck)
+            return evaluate(pos);
+
+        return std::max(VALUE_DRAW, contempt_value(drawScore, pos.side_to_move()));
+    }
 
     assert(0 <= ss->ply && ss->ply < MAX_PLY);
 

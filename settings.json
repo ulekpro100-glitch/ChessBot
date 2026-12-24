@@ -1,5 +1,14 @@
 {
     "bot_draw_score": 20,
     "white_bot_draw_score": 20,
-    "white_bot_time": 2.0
+    "white_bot_time": 2.0,
+    "adaptive_elo": 650,
+    "show_annotations": true,
+    "sound_enabled": true,
+    "analysis_time": 0.3,
+    "flip_board": false,
+    "custom_skill": 10,
+    "custom_depth": 8,
+    "custom_time": 0.5,
+    "custom_blunder": 10
 }

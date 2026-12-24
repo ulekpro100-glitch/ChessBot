@@ -1,0 +1,145 @@
+"""Verify core logic for ChessBot. Run: python -m unittest -v test_bot.py"""
+import os
+import tempfile
+import unittest
+
+os.environ.setdefault("SDL_VIDEODRIVER", "dummy")
+os.environ.setdefault("SDL_AUDIODRIVER", "dummy")
+
+import chess
+import pygame
+
+import bot
+import settings_store
+from settings_ui import SettingsPanel
+
+
+class SettingsTests(unittest.TestCase):
+    def test_save_merges_and_keeps_other_keys(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "settings.json")
+            settings_store.save_settings({"adaptive_elo": 700}, path)
+            merged = settings_store.save_settings({"flip_board": True}, path)
+            self.assertEqual(merged["adaptive_elo"], 700)
+            self.assertTrue(merged["flip_board"])
+            loaded = settings_store.load_settings(path)
+            self.assertEqual(loaded["adaptive_elo"], 700)
+            self.assertIn("analysis_time", loaded)
+
+    def test_opponents_created_from_defaults(self):
+        with tempfile.TemporaryDirectory() as td:
+            path = os.path.join(td, "opponents.json")
+            opponents = settings_store.load_opponents(path)
+            self.assertGreaterEqual(len(opponents), 11)
+            self.assertTrue(any(o.get("is_adaptive") for o in opponents))
+            self.assertTrue(os.path.exists(path))
+
+    def test_settings_panel_returns_all_changed_keys(self):
+        panel = SettingsPanel(settings_store.load_settings(), pygame.Rect(310, 30, 630, 840))
+        values = panel.values()
+        for key in settings_store.DEFAULT_SETTINGS:
+            self.assertIn(key, values)
+
+
+class PureLogicTests(unittest.TestCase):
+    def test_format_helpers(self):
+        self.assertEqual(bot.format_time(65), "01:05")
+        self.assertEqual(bot.format_time(0), "00:00")
+        self.assertEqual(bot.format_eval(120), "+1.20")
+        self.assertEqual(bot.format_eval(-50), "-0.50")
+        self.assertEqual(bot.format_eval(10000), "МАТ")
+
+    def test_parse_fen_and_pgn_roundtrip(self):
+        fen = "rnbqkbnr/pppppppp/8/8/4P3/8/PPPP1PPP/RNBQKBNR b KQkq - 0 1"
+        board, start_fen, sans = bot.parse_position_input(fen)
+        self.assertEqual(board.fen(), fen)
+        self.assertEqual(start_fen, fen)
+        self.assertEqual(sans, [])
+
+        moves = [chess.Move.from_uci(u) for u in ("e2e4", "e7e5", "g1f3")]
+        pgn = bot.export_pgn_text(chess.STARTING_FEN, moves, "1-0")
+        board2, start2, sans2 = bot.parse_position_input(pgn)
+        self.assertEqual(start2, chess.STARTING_FEN)
+        self.assertEqual(sans2, ["e4", "e5", "Nf3"])
+        self.assertEqual(len(board2.move_stack), 3)
+
+        with self.assertRaises(ValueError):
+            bot.parse_position_input("not a position")
+
+    def test_compute_analysis_flags_blunder(self):
+        evals = [0, -350, -350]
+        turns = [chess.WHITE, chess.BLACK]
+        annotations, blunders, accuracy = bot.compute_analysis(evals, turns)
+        self.assertEqual(annotations[0], "??")
+        self.assertIn(0, blunders)
+        self.assertLess(accuracy["white"], 100)
+        self.assertEqual(accuracy["black"], 100)
+
+    def test_custom_opponent_uses_settings(self):
+        opp = settings_store.custom_opponent({
+            "custom_skill": 4, "custom_depth": 3,
+            "custom_time": 0.2, "custom_blunder": 40,
+        })
+        self.assertEqual(opp["skill"], 4)
+        self.assertEqual(opp["depth"], 3)
+        self.assertAlmostEqual(opp["blunder"], 0.4)
+        self.assertTrue(opp["is_custom"])
+
+
+class UiSmokeTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        pygame.init()
+        cls.screen = pygame.display.set_mode((bot.WIDTH, bot.HEIGHT))
+
+    def test_menu_buttons_inside_window_and_no_overlap(self):
+        settings = settings_store.load_settings()
+        opponents = settings_store.load_opponents()
+        opp_buttons, time_buttons, actions = bot.draw_menu(
+            self.screen, opponents, settings, 0, (0, 0))
+        all_rects = [r for r, _ in opp_buttons] + [r for r, _ in time_buttons] + list(actions.values())
+        for rect in all_rects:
+            self.assertGreaterEqual(rect.x, 0)
+            self.assertGreaterEqual(rect.y, 0)
+            self.assertLessEqual(rect.right, bot.WIDTH)
+            self.assertLessEqual(rect.bottom, bot.HEIGHT)
+        for i in range(len(opp_buttons)):
+            for j in range(i + 1, len(opp_buttons)):
+                self.assertFalse(opp_buttons[i][0].colliderect(opp_buttons[j][0]))
+        for time_rect, _ in time_buttons:
+            for opp_rect, _ in opp_buttons:
+                self.assertFalse(time_rect.colliderect(opp_rect))
+            self.assertGreater(time_rect.y, max(r.bottom for r, _ in opp_buttons))
+
+    def test_play_review_postgame_render_smoke(self):
+        board = chess.Board()
+        sans = []
+        for uci in ("e2e4", "e7e5", "g1f3"):
+            move = chess.Move.from_uci(uci)
+            sans.append(board.san(move))
+            board.push(move)
+        self.screen.fill(bot.BG_COLOR)
+        bot.draw_board(self.screen, board, False, last_move=board.peek(),
+                       white_time=60, black_time=50)
+        bot.draw_play_sidebar(self.screen, {"name": "Test", "elo": 100}, sans, 25,
+                              "PLAYER_TURN", False, False, (0, 0), "test", (255, 255, 255))
+        analysis = {"running": False, "done": True, "progress": 100,
+                    "annotations": {0: "!", 1: "", 2: "??"}, "blunders": [2],
+                    "evals": [0, 20, -10, -330], "accuracy": {"white": 80, "black": 95}}
+        review = {"done": True, "score": -10, "best_move": pid_move(),
+                  "index": 3, "gen": 1}
+        bot.draw_review_sidebar(self.screen, board, sans, 3, analysis, review,
+                                True, (0, 0), "msg", (255, 255, 255))
+        bot.draw_post_game(self.screen, board, False, "Вы победили!", (100, 255, 100),
+                           analysis, (0, 0), "msg", (255, 255, 255))
+        panel = SettingsPanel(settings_store.load_settings(), pygame.Rect(310, 30, 630, 840))
+        panel.draw(self.screen, "Настройки")
+        self.assertTrue(True)
+
+
+def pid_move():
+    return chess.Move.from_uci("d2d4")
+
+
+if __name__ == "__main__":
+    unittest.main()
