@@ -1,0 +1,59 @@
+name: Check release archives
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Published release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  smoke:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            platform: linux-x64
+          - os: macos-latest
+            platform: macos-universal
+          - os: windows-latest
+            platform: windows-x64
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Verify the public download and run the installed application
+        shell: python
+        env:
+          TAG: ${{ inputs.version }}
+          PLATFORM: ${{ matrix.platform }}
+        run: |
+          import hashlib, os, pathlib, re, subprocess, urllib.request, zipfile
+
+          tag = os.environ["TAG"]
+          if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+              raise SystemExit("Expected vX.Y.Z")
+          base = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/{tag}/"
+          name = f"ChessBot-{tag}-{os.environ['PLATFORM']}"
+          archive = pathlib.Path(name + ".zip")
+          urllib.request.urlretrieve(base + archive.name, archive)
+          with urllib.request.urlopen(base + "SHA256SUMS.txt") as stream:
+              hashes = {line.split()[1]: line.split()[0] for line in stream.read().decode().splitlines()}
+          if hashlib.sha256(archive.read_bytes()).hexdigest() != hashes[archive.name]:
+              raise SystemExit("SHA-256 mismatch")
+          directory = pathlib.Path(name).resolve()
+          with zipfile.ZipFile(archive) as files:
+              files.extractall()
+          if os.name == "nt":
+              launcher = directory / "ChessBot.exe"
+          else:
+              launcher = directory / "start_game.sh"
+              launcher.chmod(0o755)
+              (directory / "stockfish").chmod(0o755)
+          subprocess.run([launcher, "--self-test"], cwd=directory, check=True, timeout=300)
+
