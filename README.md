@@ -29,7 +29,23 @@
 - Настройки: `settings.json` (открываются кнопкой «Настройки» в меню или через `settings_app.py`).
 - Пасхалка: иногда после хода включается «режим лазеров».
 
-## Скачать
+## Установка одной командой
+
+Windows (PowerShell):
+
+```powershell
+irm https://raw.githubusercontent.com/ulekpro100-glitch/ChessBot/master/install.ps1 | iex
+```
+
+Linux / macOS (терминал):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ulekpro100-glitch/ChessBot/master/install.sh | bash
+```
+
+Скрипт скачает последнюю сборку, установит игру и запустит её. На Windows появится ярлык `ChessBot` на рабочем столе. На Linux / macOS появится команда `chessbot` (зависимости ставятся в `.venv` внутри папки игры).
+
+## Скачать вручную
 
 Готовые сборки для Windows, Linux и macOS: [Releases](https://github.com/ulekpro100-glitch/ChessBot/releases/latest).
 

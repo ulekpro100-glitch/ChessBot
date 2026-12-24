@@ -1,0 +1,40 @@
+$ErrorActionPreference = 'Stop'
+$repo = 'ulekpro100-glitch/ChessBot'
+$tag = 'v1.0.0'
+$asset = 'ChessBot-v1.0.0-windows-x64.zip'
+$url = "https://github.com/$repo/releases/download/$tag/$asset"
+
+if ($env:CHESSBOT_INSTALL_DIR) {
+    $installDir = $env:CHESSBOT_INSTALL_DIR
+} else {
+    $installDir = Join-Path $env:LOCALAPPDATA 'ChessBot'
+}
+
+$tmp = Join-Path $env:TEMP ("ChessBot-install-" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path $tmp -Force | Out-Null
+try {
+    Write-Host "Downloading ChessBot $tag..."
+    $zip = Join-Path $tmp 'game.zip'
+    Invoke-WebRequest -Uri $url -OutFile $zip -UseBasicParsing
+    Expand-Archive -Path $zip -DestinationPath (Join-Path $tmp 'extract') -Force
+    $src = Get-ChildItem (Join-Path $tmp 'extract') -Directory | Select-Object -First 1
+
+    New-Item -ItemType Directory -Path $installDir -Force | Out-Null
+    Copy-Item (Join-Path $src.FullName '*') $installDir -Recurse -Force
+
+    $exe = Join-Path $installDir 'ChessBot.exe'
+    $ws = New-Object -ComObject WScript.Shell
+    $desktop = [Environment]::GetFolderPath('Desktop')
+    $lnk = $ws.CreateShortcut((Join-Path $desktop 'ChessBot.lnk'))
+    $lnk.TargetPath = $exe
+    $lnk.WorkingDirectory = $installDir
+    $lnk.Save()
+
+    Write-Host "Installed to $installDir"
+    Write-Host "Desktop shortcut created: ChessBot"
+    if ($env:CHESSBOT_NO_LAUNCH -ne '1') {
+        Start-Process -FilePath $exe -WorkingDirectory $installDir
+    }
+} finally {
+    Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue
+}
