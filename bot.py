@@ -1675,13 +1675,12 @@ def main():
     engine_path = find_engine_path()
     if not os.path.exists(engine_path):
         resolved = shutil.which(engine_path)
-        if resolved:
-            engine_path = resolved
-    if not os.path.exists(engine_path) and not shutil.which(engine_path):
-        print("Ошибка: Stockfish не найден. Положи stockfish(.exe) рядом с bot.py "
-              "или добавь его в PATH.")
-        pygame.quit()
-        return
+        if not resolved:
+            print("Ошибка: Stockfish не найден. Положи stockfish(.exe) рядом с bot.py "
+                  "или добавь его в PATH.")
+            pygame.quit()
+            return
+        engine_path = resolved
     try:
         engine = chess.engine.SimpleEngine.popen_uci(engine_path)
     except Exception as exc:
@@ -1989,6 +1988,8 @@ def main():
                               "index": -1, "gen": review_gen})
         review_thread = None
         review_index = 0
+        review_cache["key"] = None
+        review_cache["board"] = None
 
         analysis_state["cancel"] = True
         analysis_state["token"] = int(analysis_state.get("token", 0)) + 1
