@@ -54,13 +54,14 @@ MIN_SIDEBAR_W = 350
 
 
 def set_board_size(size):
-    """Resize board and report sidebar, keeping board square and layout valid."""
+    """Move board/sidebar divider; board grows to HEIGHT, sidebar can shrink."""
     global BOARD_SIZE, SQ_SIZE, SIDEBAR_X, SIDEBAR_W, REVIEW_WIDTH, SIDEBAR_OX
-    max_board = min(HEIGHT, WIDTH - MIN_SIDEBAR_W)
-    BOARD_SIZE = max(MIN_BOARD_SIZE, min(max_board, int(size)))
+    max_x = WIDTH - MIN_SIDEBAR_W
+    x = max(MIN_BOARD_SIZE, min(max_x, int(size)))
+    BOARD_SIZE = min(HEIGHT, x)
     SQ_SIZE = BOARD_SIZE // 8
-    SIDEBAR_X = BOARD_SIZE
-    SIDEBAR_W = WIDTH - BOARD_SIZE
+    SIDEBAR_X = x
+    SIDEBAR_W = WIDTH - x
     REVIEW_WIDTH = WIDTH
     SIDEBAR_OX = 25
 
@@ -1251,6 +1252,34 @@ def sidebar_content_width():
     return max(260, SIDEBAR_W - 2 * SIDEBAR_OX)
 
 
+def panel_toggle_rect():
+    return pygame.Rect(WIDTH - 44, 8, 36, 36)
+
+
+def draw_panel_toggle(screen, collapsed, mouse_pos):
+    rect = panel_toggle_rect()
+    hover = rect.collidepoint(mouse_pos)
+    base = (120, 70, 70) if not collapsed else (60, 110, 80)
+    hover_col = (170, 85, 85) if not collapsed else (80, 150, 105)
+    pygame.draw.rect(screen, hover_col if hover else base, rect, border_radius=8)
+    pygame.draw.rect(screen, (190, 190, 200), rect, 1, border_radius=8)
+    pad = 11
+    if collapsed:
+        points = [(rect.left + pad, rect.centery + 1),
+                  (rect.centerx - 2, rect.bottom - pad),
+                  (rect.right - pad, rect.top + pad + 2)]
+    else:
+        points = [(rect.left + pad, rect.top + pad),
+                  (rect.right - pad, rect.bottom - pad),
+                  (rect.right - pad, rect.top + pad),
+                  (rect.left + pad, rect.bottom - pad)]
+    if collapsed:
+        pygame.draw.lines(screen, (245, 245, 245), False, points, 3)
+    else:
+        pygame.draw.line(screen, (245, 245, 245), points[0], points[1], 3)
+        pygame.draw.line(screen, (245, 245, 245), points[2], points[3], 3)
+
+
 def draw_divider(screen, mouse_pos):
     near = abs(mouse_pos[0] - SIDEBAR_X) <= 7
     color = (160, 170, 205) if near else (90, 90, 100)
@@ -1769,6 +1798,7 @@ def main():
     drag_pos = (0, 0)
     drag_start_pos = (0, 0)
     sidebar_dragging = False
+    sidebar_collapsed = False
     sidebar_cursor_we = False
 
     promotion_pending = False
@@ -2348,6 +2378,14 @@ def main():
                 continue
 
             elif event.type == pygame.MOUSEBUTTONDOWN:
+                if (event.button == 1 and app_state in ("PLAYING", "REVIEW", "POST_GAME")
+                        and panel_toggle_rect().collidepoint(event.pos)):
+                    sidebar_collapsed = not sidebar_collapsed
+                    sidebar_dragging = False
+                    continue
+                if (app_state in ("PLAYING", "REVIEW", "POST_GAME") and sidebar_collapsed
+                        and event.pos[0] >= SIDEBAR_X):
+                    continue
                 if (event.button == 1 and app_state in ("PLAYING", "REVIEW", "POST_GAME")
                         and abs(event.pos[0] - SIDEBAR_X) <= 7):
                     sidebar_dragging = True
@@ -2957,8 +2995,9 @@ def main():
 
         # ---- Rendering ----
         mouse_pos = pygame.mouse.get_pos()
-        can_resize = min(HEIGHT, WIDTH - MIN_SIDEBAR_W) > MIN_BOARD_SIZE
+        can_resize = WIDTH - MIN_SIDEBAR_W > MIN_BOARD_SIZE
         hover_divider = (app_state in ("PLAYING", "REVIEW", "POST_GAME")
+                         and not sidebar_collapsed
                          and abs(mouse_pos[0] - SIDEBAR_X) <= 7)
         want_we = can_resize and (sidebar_dragging or hover_divider)
         if want_we != sidebar_cursor_we:
@@ -3013,8 +3052,12 @@ def main():
                 msg, msg_col = active_msg, toast_color
             else:
                 msg, msg_col = advice_text, advice_color
-            draw_play_sidebar(screen, selected_opponent, move_sans, eval_score,
-                              game_state, paused, autoplay, mouse_pos, msg, msg_col)
+            if sidebar_collapsed:
+                screen.fill(BG_COLOR, pygame.Rect(SIDEBAR_X, 0, SIDEBAR_W, HEIGHT))
+            else:
+                draw_play_sidebar(screen, selected_opponent, move_sans, eval_score,
+                                  game_state, paused, autoplay, mouse_pos, msg, msg_col)
+            draw_panel_toggle(screen, sidebar_collapsed, mouse_pos)
 
         elif app_state == "LASER_EASTER_EGG":
             screen.fill(BG_COLOR)
@@ -3029,6 +3072,10 @@ def main():
             post_game_buttons = draw_post_game(
                 screen, board, flip_board, post_game_result, post_game_color,
                 analysis_state, mouse_pos, msg, msg_col)
+            if sidebar_collapsed:
+                screen.fill(BG_COLOR, pygame.Rect(SIDEBAR_X, 0, SIDEBAR_W, HEIGHT))
+                post_game_buttons = []
+            draw_panel_toggle(screen, sidebar_collapsed, mouse_pos)
 
         elif app_state == "REVIEW":
             screen.fill(BG_COLOR)
@@ -3053,11 +3100,15 @@ def main():
                            sq_xy(bm.to_square, flip_board), (255, 235, 70, 210))
             msg = active_msg or "←/→ — листать · клик по ходу · R — назад"
             msg_col = toast_color if active_msg else (165, 165, 175)
-            draw_review_sidebar(
-                screen, review_board, move_sans, review_index, analysis_state,
-                review_result, bool(settings.get("show_annotations", True)),
-                mouse_pos, msg, msg_col,
-            )
+            if sidebar_collapsed:
+                screen.fill(BG_COLOR, pygame.Rect(SIDEBAR_X, 0, SIDEBAR_W, HEIGHT))
+            else:
+                draw_review_sidebar(
+                    screen, review_board, move_sans, review_index, analysis_state,
+                    review_result, bool(settings.get("show_annotations", True)),
+                    mouse_pos, msg, msg_col,
+                )
+            draw_panel_toggle(screen, sidebar_collapsed, mouse_pos)
 
         pygame.display.flip()
         clock.tick(FPS)
