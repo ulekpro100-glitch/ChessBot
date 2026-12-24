@@ -4,13 +4,70 @@ import pygame
 _FONT_CACHE = {}
 _DEFAULT_FONT = "Arial"
 _PIECE_FONT = "Segoe UI Symbol"
+FONT_SCALE = 1.0
+
+
+class ScaledText:
+    """Font render result whose sizes stay in logical (unscaled) coordinates."""
+    __slots__ = ("raw", "_w", "_h")
+
+    def __init__(self, raw, width, height):
+        self.raw = raw
+        self._w = width
+        self._h = height
+
+    def get_width(self):
+        return self._w
+
+    def get_height(self):
+        return self._h
+
+    def get_size(self):
+        return (self._w, self._h)
+
+    def get_rect(self, **kwargs):
+        return pygame.Rect(0, 0, self._w, self._h)
+
+
+class ScaledFont:
+    """Wraps a native-resolution font while reporting logical sizes."""
+    def __init__(self, font, scale):
+        self.font = font
+        self.scale = scale
+
+    def size(self, text):
+        w, h = self.font.size(text)
+        return (round(w / self.scale), round(h / self.scale))
+
+    def render(self, text, antialias, color, background=None):
+        if background is None:
+            raw = self.font.render(text, antialias, color)
+        else:
+            raw = self.font.render(text, antialias, color, background)
+        return ScaledText(raw, round(raw.get_width() / self.scale),
+                          round(raw.get_height() / self.scale))
+
+    def get_height(self):
+        return round(self.font.get_height() / self.scale)
+
+    def get_linesize(self):
+        return round(self.font.get_linesize() / self.scale)
+
+
+def set_ui_scale(scale):
+    global FONT_SCALE
+    FONT_SCALE = float(scale) if scale and scale > 0 else 1.0
+    _FONT_CACHE.clear()
 
 
 def get_font(size, bold=False, name=_DEFAULT_FONT):
-    key = (name, int(size), bool(bold))
+    scale = FONT_SCALE
+    key = (name, int(size), bool(bold), scale)
     font = _FONT_CACHE.get(key)
     if font is None:
-        font = pygame.font.SysFont(name, int(size), bold=bold)
+        pixel_size = max(1, int(round(int(size) * scale)))
+        base = pygame.font.SysFont(name, pixel_size, bold=bold)
+        font = base if scale == 1.0 else ScaledFont(base, scale)
         _FONT_CACHE[key] = font
     return font
 

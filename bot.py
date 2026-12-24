@@ -24,11 +24,13 @@ from settings_store import (
 )
 from settings_ui import SettingsPanel
 from ui_widgets import (
+    ScaledText,
     draw_button,
     draw_fitted_text,
     fit_text,
     get_font,
     piece_font,
+    set_ui_scale,
 )
 
 # --- Window / board geometry ---
@@ -40,7 +42,131 @@ WIDTH = BOARD_SIZE + SIDEBAR_W
 REVIEW_WIDTH = WIDTH
 HEIGHT = 900
 SQ_SIZE = BOARD_SIZE // 8
+SIDEBAR_OX = 25
+UI_SCALE = 1.0
 FPS = 240
+
+
+def set_layout(logical_width, scale):
+    """Set logical layout size and native pixel scale factor."""
+    global WIDTH, REVIEW_WIDTH, SIDEBAR_W, SIDEBAR_OX, UI_SCALE
+    UI_SCALE = float(scale) if scale and scale > 0 else 1.0
+    WIDTH = int(logical_width)
+    SIDEBAR_W = WIDTH - SIDEBAR_X
+    REVIEW_WIDTH = WIDTH
+    SIDEBAR_OX = max(25, (SIDEBAR_W - 300) // 2)
+    set_ui_scale(UI_SCALE)
+
+
+def make_layer(width, height):
+    """Create a native-resolution transparent layer addressed in logical coords."""
+    return pygame.Surface(
+        (max(1, int(round(width * UI_SCALE))), max(1, int(round(height * UI_SCALE)))),
+        pygame.SRCALPHA,
+    )
+
+
+class Viewport:
+    """Native-resolution screen addressed with logical UI coordinates."""
+    __slots__ = ("raw",)
+
+    def __init__(self, raw):
+        self.raw = raw
+
+    def blit(self, source, dest, *args, **kwargs):
+        if isinstance(dest, pygame.Rect):
+            dest = (dest.x, dest.y)
+        scaled_dest = (int(round(dest[0] * UI_SCALE)), int(round(dest[1] * UI_SCALE)))
+        raw_source = source.raw if isinstance(source, ScaledText) else source
+        return self.raw.blit(raw_source, scaled_dest, *args, **kwargs)
+
+    def fill(self, color, rect=None, special_flags=0):
+        if rect is None:
+            return self.raw.fill(color, special_flags=special_flags)
+        if isinstance(rect, pygame.Rect):
+            rect = (rect.x, rect.y, rect.width, rect.height)
+        scaled = tuple(int(round(v * UI_SCALE)) for v in rect)
+        return self.raw.fill(color, scaled, special_flags)
+
+    def get_width(self):
+        return WIDTH
+
+    def get_height(self):
+        return HEIGHT
+
+    def get_rect(self):
+        return pygame.Rect(0, 0, WIDTH, HEIGHT)
+
+
+def _scale_point(point):
+    return (int(round(point[0] * UI_SCALE)), int(round(point[1] * UI_SCALE)))
+
+
+def _scale_rect_value(rect):
+    rect = pygame.Rect(rect)
+    return pygame.Rect(
+        int(round(rect.x * UI_SCALE)), int(round(rect.y * UI_SCALE)),
+        max(1, int(round(rect.width * UI_SCALE))),
+        max(1, int(round(rect.height * UI_SCALE))),
+    )
+
+
+def _scale_width(width):
+    try:
+        value = int(width)
+    except Exception:
+        return width
+    return 0 if value == 0 else max(1, int(round(value * UI_SCALE)))
+
+
+def install_scaled_draw():
+    """Patch pygame.draw calls to accept logical coordinates on native surfaces."""
+    if getattr(pygame.draw, "_chessbot_scaled", False):
+        return
+    orig_rect = pygame.draw.rect
+    orig_circle = pygame.draw.circle
+    orig_line = pygame.draw.line
+    orig_lines = pygame.draw.lines
+    orig_polygon = pygame.draw.polygon
+
+    def unwrap(surface):
+        return surface.raw if isinstance(surface, Viewport) else surface
+
+    def rect(surface, color, rect_value, width=0, border_radius=0, **kwargs):
+        scaled_rect = _scale_rect_value(rect_value) if UI_SCALE != 1.0 else pygame.Rect(rect_value)
+        radius = int(border_radius) if isinstance(border_radius, (int, float)) else border_radius
+        if isinstance(radius, (int, float)) and radius > 0 and UI_SCALE != 1.0:
+            radius = max(1, int(round(radius * UI_SCALE)))
+        return orig_rect(unwrap(surface), color, scaled_rect, _scale_width(width), radius, **kwargs)
+
+    def circle(surface, color, center, radius_value, width=0, **kwargs):
+        if UI_SCALE != 1.0:
+            center = _scale_point(center)
+            radius_value = max(1, int(round(radius_value * UI_SCALE)))
+        return orig_circle(unwrap(surface), color, center, radius_value, _scale_width(width), **kwargs)
+
+    def line(surface, color, start_pos, end_pos, width=1, **kwargs):
+        if UI_SCALE != 1.0:
+            start_pos = _scale_point(start_pos)
+            end_pos = _scale_point(end_pos)
+        return orig_line(unwrap(surface), color, start_pos, end_pos, _scale_width(width), **kwargs)
+
+    def lines(surface, color, closed, points, width=1, **kwargs):
+        if UI_SCALE != 1.0:
+            points = [_scale_point(p) for p in points]
+        return orig_lines(unwrap(surface), color, closed, points, _scale_width(width), **kwargs)
+
+    def polygon(surface, color, points, width=0, **kwargs):
+        if UI_SCALE != 1.0:
+            points = [_scale_point(p) for p in points]
+        return orig_polygon(unwrap(surface), color, points, _scale_width(width), **kwargs)
+
+    pygame.draw.rect = rect
+    pygame.draw.circle = circle
+    pygame.draw.line = line
+    pygame.draw.lines = lines
+    pygame.draw.polygon = polygon
+    pygame.draw._chessbot_scaled = True
 
 # --- Colors ---
 WHITE_SQ = (240, 217, 181)
@@ -700,7 +826,7 @@ def draw_arrow(surface, start_pos, end_pos, color=(255, 255, 0, 180)):
     line_end_x = end_pos[0] - math.cos(angle) * (arrow_size - 5)
     line_end_y = end_pos[1] - math.sin(angle) * (arrow_size - 5)
 
-    arrow_surf = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    arrow_surf = make_layer(WIDTH, HEIGHT)
     pygame.draw.line(arrow_surf, color, start_pos, (line_end_x, line_end_y), 11)
     left_x = end_pos[0] - math.cos(angle - math.pi / 6) * arrow_size
     left_y = end_pos[1] - math.sin(angle - math.pi / 6) * arrow_size
@@ -755,7 +881,7 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
 
     for move in valid_moves:
         cx, cy = sq_xy(move.to_square, flipped)
-        s = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
+        s = make_layer(SQ_SIZE, SQ_SIZE)
         if board.piece_at(move.to_square):
             pygame.draw.circle(s, (255, 0, 0, 170), (SQ_SIZE // 2, SQ_SIZE // 2),
                                SQ_SIZE // 2 - 5, 6)
@@ -766,7 +892,7 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
 
     for move in inspect_moves:
         cx, cy = sq_xy(move.to_square, flipped)
-        s = pygame.Surface((SQ_SIZE, SQ_SIZE), pygame.SRCALPHA)
+        s = make_layer(SQ_SIZE, SQ_SIZE)
         if board.piece_at(move.to_square):
             pygame.draw.circle(s, (0, 150, 255, 180), (SQ_SIZE // 2, SQ_SIZE // 2),
                                SQ_SIZE // 2 - 5, 6)
@@ -827,7 +953,7 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
 
 
 def draw_promotion_menu(screen):
-    overlay = pygame.Surface((BOARD_SIZE, HEIGHT), pygame.SRCALPHA)
+    overlay = make_layer(BOARD_SIZE, HEIGHT)
     overlay.fill((0, 0, 0, 150))
     screen.blit(overlay, (0, 0))
     title = get_font(34, True).render("Выберите фигуру (Esc - отмена)", True, (255, 255, 255))
@@ -931,17 +1057,18 @@ def draw_toast(screen, text, color, center_x=GAME_SIZE // 2, y=12, max_width=760
     surf = font.render(text, True, color)
     rect = pygame.Rect(center_x - surf.get_width() // 2 - 14, y, surf.get_width() + 28,
                        surf.get_height() + 10)
-    bg = pygame.Surface((rect.width, rect.height), pygame.SRCALPHA)
-    pygame.draw.rect(bg, (15, 15, 15, 190), bg.get_rect(), border_radius=8)
+    bg = make_layer(rect.width, rect.height)
+    pygame.draw.rect(bg, (15, 15, 15, 190), pygame.Rect(0, 0, rect.width, rect.height),
+                     border_radius=8)
     screen.blit(bg, rect)
     screen.blit(surf, (rect.x + 14, rect.y + 5))
 
 
 def draw_load_modal(screen, text, error, mouse_pos):
-    overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+    overlay = make_layer(WIDTH, HEIGHT)
     overlay.fill((0, 0, 0, 180))
     screen.blit(overlay, (0, 0))
-    panel = pygame.Rect(280, 230, 690, 340)
+    panel = pygame.Rect((WIDTH - 690) // 2, 230, 690, 340)
     pygame.draw.rect(screen, (38, 38, 44), panel, border_radius=16)
     pygame.draw.rect(screen, (95, 95, 110), panel, 2, border_radius=16)
     title = get_font(30, True).render("Загрузить PGN или FEN", True, (255, 255, 255))
@@ -1085,7 +1212,7 @@ REVIEW_VISIBLE = 13
 
 
 def get_play_buttons():
-    x0 = SIDEBAR_X + 25
+    x0 = SIDEBAR_X + SIDEBAR_OX
     colw, gap = 144, 12
     w = 300
     y = PLAY_BUTTONS_Y
@@ -1101,7 +1228,7 @@ def get_play_buttons():
 
 
 def get_review_buttons():
-    x0 = SIDEBAR_X + 25
+    x0 = SIDEBAR_X + SIDEBAR_OX
     colw, gap = 144, 12
     y = 694
     return {
@@ -1120,9 +1247,10 @@ def review_visible_start(total, review_index):
 
 def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, paused,
                       autoplay, mouse_pos, message, message_color):
-    x0 = SIDEBAR_X
-    pygame.draw.rect(screen, SIDEBAR_COLOR, (x0, 0, SIDEBAR_W, HEIGHT))
-    pygame.draw.line(screen, (90, 90, 100), (x0, 0), (x0, HEIGHT), 2)
+    bg_x = SIDEBAR_X
+    pygame.draw.rect(screen, SIDEBAR_COLOR, (bg_x, 0, SIDEBAR_W, HEIGHT))
+    pygame.draw.line(screen, (90, 90, 100), (bg_x, 0), (bg_x, HEIGHT), 2)
+    x0 = SIDEBAR_X + SIDEBAR_OX
 
     title = get_font(28, True).render("Партия", True, (255, 255, 255))
     screen.blit(title, (x0 + 25, 16))
@@ -1171,7 +1299,7 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
             i_black = pair * 2 + 1
             if (i_white == len(move_sans) - 1) or (i_black == len(move_sans) - 1):
                 pygame.draw.rect(screen, (62, 62, 72),
-                                 (x0 + 16, y - 2, SIDEBAR_W - 32, 26), border_radius=4)
+                                 (x0 - 9, y - 2, 318, 26), border_radius=4)
             screen.blit(get_font(14, True).render(f"{pair + 1}.", True, (140, 140, 150)),
                         (x0 + 22, y + 2))
             if i_white < len(move_sans):
@@ -1213,9 +1341,10 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
 
 def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_state,
                         review_result, show_annotations, mouse_pos, message, message_color):
-    x0 = SIDEBAR_X
-    pygame.draw.rect(screen, SIDEBAR_COLOR, (x0, 0, SIDEBAR_W, HEIGHT))
-    pygame.draw.line(screen, (90, 90, 100), (x0, 0), (x0, HEIGHT), 2)
+    bg_x = SIDEBAR_X
+    pygame.draw.rect(screen, SIDEBAR_COLOR, (bg_x, 0, SIDEBAR_W, HEIGHT))
+    pygame.draw.line(screen, (90, 90, 100), (bg_x, 0), (bg_x, HEIGHT), 2)
+    x0 = SIDEBAR_X + SIDEBAR_OX
 
     title = get_font(28, True).render("Разбор партии", True, (255, 255, 255))
     screen.blit(title, (x0 + 25, 16))
@@ -1234,7 +1363,7 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
     annotations = analysis_state.get("annotations", {}) if show_annotations else {}
     for pair in range(start_pair, end_pair):
         y = REVIEW_MOVES_Y + (pair - start_pair) * REVIEW_ROW_H
-        row_rect = pygame.Rect(x0 + 16, y - 2, SIDEBAR_W - 32, REVIEW_ROW_H - 2)
+        row_rect = pygame.Rect(x0 - 9, y - 2, 318, REVIEW_ROW_H - 2)
         i_white = pair * 2
         i_black = pair * 2 + 1
         is_current_pair = any(idx == review_index - 1 for idx in (i_white, i_black))
@@ -1329,17 +1458,18 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
     screen.fill(BG_COLOR)
     last_move = board.peek() if board.move_stack else None
     draw_board(screen, board, flipped=flipped, last_move=last_move)
-    overlay = pygame.Surface((BOARD_SIZE, HEIGHT), pygame.SRCALPHA)
+    overlay = make_layer(BOARD_SIZE, HEIGHT)
     overlay.fill((0, 0, 0, 190))
     screen.blit(overlay, (0, 0))
 
-    x0 = SIDEBAR_X
-    pygame.draw.rect(screen, SIDEBAR_COLOR, (x0, 0, SIDEBAR_W, HEIGHT))
-    pygame.draw.line(screen, (90, 90, 100), (x0, 0), (x0, HEIGHT), 2)
+    bg_x = SIDEBAR_X
+    pygame.draw.rect(screen, SIDEBAR_COLOR, (bg_x, 0, SIDEBAR_W, HEIGHT))
+    pygame.draw.line(screen, (90, 90, 100), (bg_x, 0), (bg_x, HEIGHT), 2)
+    x0 = SIDEBAR_X + SIDEBAR_OX
 
     head = get_font(20, True).render("Партия окончена", True, (170, 170, 180))
-    screen.blit(head, (x0 + (SIDEBAR_W - head.get_width()) // 2, 44))
-    title_rect = pygame.Rect(x0 + 15, 92, SIDEBAR_W - 30, 86)
+    screen.blit(head, (x0 + (300 - head.get_width()) // 2, 44))
+    title_rect = pygame.Rect(x0 - 9, 92, 318, 86)
     draw_fitted_text(screen, result_text, title_rect, result_color, max_size=36, min_size=16)
 
     buttons = []
@@ -1385,7 +1515,7 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
 def draw_laser_sequence(screen, laser_board, elapsed, laser_pawns, king_pixel,
                         explosions, laser_rect, flip_board=False):
     font_big = get_font(40, True)
-    overlay = pygame.Surface((BOARD_SIZE, HEIGHT), pygame.SRCALPHA)
+    overlay = make_layer(BOARD_SIZE, HEIGHT)
     overlay.fill((0, 0, 0, 180))
     draw_board(screen, laser_board, flipped=flip_board)
     screen.blit(overlay, (0, 0))
@@ -1451,17 +1581,58 @@ def find_engine_path():
 
 
 def create_display(fullscreen):
-    flags = pygame.SCALED
+    """Create native-resolution display and map logical UI onto it without bars."""
     if fullscreen:
-        flags |= pygame.FULLSCREEN
+        try:
+            info = pygame.display.Info()
+            native_w, native_h = int(info.current_w), int(info.current_h)
+        except Exception:
+            native_w, native_h = 0, 0
+        if native_w <= 0 or native_h <= 0:
+            native_w, native_h = 1920, 1080
+        scale = min(native_h / 900.0, native_w / 1250.0)
+        logical_w = max(1250, int(round(native_w / scale)))
+        set_layout(logical_w, scale)
+        size = (native_w, native_h)
+        flags = pygame.FULLSCREEN
+    else:
+        set_layout(1250, 1.0)
+        size = (1250, 900)
+        flags = 0
+
+    raw = None
     for kwargs in ({"flags": flags, "vsync": 1}, {"flags": flags}, {}):
         try:
-            surface = pygame.display.set_mode((WIDTH, HEIGHT), **kwargs)
-            pygame.display.set_caption("Шахматы PRO")
-            return surface
+            raw = pygame.display.set_mode(size, **kwargs)
+            break
         except Exception:
             continue
-    return pygame.display.set_mode((WIDTH, HEIGHT))
+    if raw is None:
+        raw = pygame.display.set_mode(size)
+    pygame.display.set_caption("Шахматы PRO")
+    return Viewport(raw)
+
+
+def get_ui_events():
+    """Fetch pygame events and convert mouse coordinates to logical UI space."""
+    events = pygame.event.get()
+    if UI_SCALE == 1.0:
+        return events
+    converted = []
+    for event in events:
+        if event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP,
+                          pygame.MOUSEMOTION):
+            data = dict(event.dict)
+            if "pos" in data:
+                data["pos"] = (int(round(data["pos"][0] / UI_SCALE)),
+                               int(round(data["pos"][1] / UI_SCALE)))
+            if "rel" in data:
+                data["rel"] = (int(round(data["rel"][0] / UI_SCALE)),
+                               int(round(data["rel"][1] / UI_SCALE)))
+            converted.append(pygame.event.Event(event.type, data))
+        else:
+            converted.append(event)
+    return converted
 
 
 def main():
@@ -1469,6 +1640,16 @@ def main():
     global review_result, analysis_state
     pygame.mixer.pre_init(44100, -16, 1, 512)
     pygame.init()
+    install_scaled_draw()
+    orig_mouse_get_pos = pygame.mouse.get_pos
+
+    def logical_mouse_pos():
+        x, y = orig_mouse_get_pos()
+        if UI_SCALE == 1.0:
+            return (x, y)
+        return (int(round(x / UI_SCALE)), int(round(y / UI_SCALE)))
+
+    pygame.mouse.get_pos = logical_mouse_pos
     is_fullscreen = True
     screen = create_display(is_fullscreen)
     clock = pygame.time.Clock()
@@ -1921,7 +2102,7 @@ def main():
             menu_opp_buttons, menu_time_buttons, menu_action_buttons = draw_menu(
                 screen, opponents, settings, selected_time_idx, pygame.mouse.get_pos())
 
-        for event in pygame.event.get():
+        for event in get_ui_events():
             if event.type == pygame.QUIT:
                 with engine_lock:
                     try:
@@ -1981,7 +2162,7 @@ def main():
                             load_text += event.unicode
                         load_error = ""
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    panel = pygame.Rect(280, 230, 690, 340)
+                    panel = pygame.Rect((WIDTH - 690) // 2, 230, 690, 340)
                     load_btn = pygame.Rect(panel.centerx - 150, panel.bottom - 58, 140, 42)
                     cancel_btn = pygame.Rect(panel.centerx + 10, panel.bottom - 58, 140, 42)
                     if load_btn.collidepoint(event.pos):
@@ -2104,7 +2285,7 @@ def main():
                         if handled:
                             continue
                         if menu_action_buttons.get("settings", pygame.Rect(0, 0, 0, 0)).collidepoint(event.pos):
-                            settings_panel = SettingsPanel(settings, pygame.Rect(310, 30, 630, 840))
+                            settings_panel = SettingsPanel(settings, pygame.Rect((WIDTH - 630) // 2, 30, 630, 840))
                             settings_open = True
                             continue
                         if menu_action_buttons.get("load", pygame.Rect(0, 0, 0, 0)).collidepoint(event.pos):
@@ -2191,7 +2372,7 @@ def main():
                             row = (event.pos[1] - REVIEW_MOVES_Y) // REVIEW_ROW_H
                             pair = start_pair + row
                             if 0 <= pair < total_pairs:
-                                idx = pair * 2 if event.pos[0] < SIDEBAR_X + 170 else pair * 2 + 1
+                                idx = pair * 2 if event.pos[0] < SIDEBAR_X + SIDEBAR_OX + 170 else pair * 2 + 1
                                 if idx >= total:
                                     idx = pair * 2
                                 if idx < total:
@@ -2680,7 +2861,7 @@ def main():
 
         if app_state == "MENU":
             if settings_open and settings_panel is not None:
-                overlay = pygame.Surface((WIDTH, HEIGHT), pygame.SRCALPHA)
+                overlay = make_layer(WIDTH, HEIGHT)
                 overlay.fill((0, 0, 0, 150))
                 screen.blit(overlay, (0, 0))
                 settings_panel.draw(screen, "Настройки")
