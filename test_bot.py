@@ -75,6 +75,12 @@ class PureLogicTests(unittest.TestCase):
         self.assertLess(accuracy["white"], 100)
         self.assertEqual(accuracy["black"], 100)
 
+    def test_inspect_moves_for_opponent_piece(self):
+        board = chess.Board()
+        board.push_uci("e2e4")
+        moves = bot.get_moves_for_square(board, chess.E7, force_side=True)
+        self.assertEqual({m.uci() for m in moves}, {"e7e6", "e7e5"})
+
     def test_custom_opponent_uses_settings(self):
         opp = settings_store.custom_opponent({
             "custom_skill": 4, "custom_depth": 3,
@@ -110,6 +116,22 @@ class UiSmokeTests(unittest.TestCase):
             for opp_rect, _ in opp_buttons:
                 self.assertFalse(time_rect.colliderect(opp_rect))
             self.assertGreater(time_rect.y, max(r.bottom for r, _ in opp_buttons))
+
+    def test_scaled_fonts_keep_logical_sizes(self):
+        import ui_widgets
+        ui_widgets.set_ui_scale(1.0)
+        font1 = ui_widgets.piece_font(84)
+        size1 = font1.size("Q")
+        surf1 = font1.render("Q", True, (0, 0, 0))
+        ui_widgets.set_ui_scale(1.5)
+        font2 = ui_widgets.piece_font(84)
+        size2 = font2.size("Q")
+        surf2 = font2.render("Q", True, (0, 0, 0))
+        self.assertLessEqual(abs(size1[0] - size2[0]), 2)
+        self.assertLessEqual(abs(size1[1] - size2[1]), 2)
+        self.assertLessEqual(abs(surf1.get_width() - surf2.get_width()), 2)
+        self.assertLessEqual(abs(surf1.get_height() - surf2.get_height()), 2)
+        ui_widgets.set_ui_scale(1.0)
 
     def test_play_review_postgame_render_smoke(self):
         board = chess.Board()

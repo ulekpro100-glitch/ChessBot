@@ -396,9 +396,13 @@ def export_pgn_text(start_fen, moves, result="*", white="Игрок",
 def save_pgn_file(start_fen, moves, result, white="Игрок", black="ChessBot"):
     games_dir = os.path.join(BASE_DIR, "games")
     os.makedirs(games_dir, exist_ok=True)
-    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
-    filename = f"chessbot_{stamp}.pgn"
-    path = os.path.join(games_dir, filename)
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S_%f")
+    base = os.path.join(games_dir, f"chessbot_{stamp}")
+    path = base + ".pgn"
+    suffix = 1
+    while os.path.exists(path):
+        path = f"{base}_{suffix}.pgn"
+        suffix += 1
     text = export_pgn_text(start_fen, moves, result, white, black)
     with open(path, "w", encoding="utf-8") as f:
         f.write(text)
@@ -480,13 +484,12 @@ def get_moves_for_square(board, square, force_side=False):
         if piece.color != board.turn:
             return []
         return [m for m in board.legal_moves if m.from_square == square]
-    parts = board.fen().split()
-    parts[1] = "w" if piece.color == chess.WHITE else "b"
     try:
-        temp_board = chess.Board(" ".join(parts))
+        temp_board = board.copy(stack=False)
+        temp_board.turn = piece.color
+        return [m for m in temp_board.legal_moves if m.from_square == square]
     except Exception:
         return []
-    return [m for m in temp_board.legal_moves if m.from_square == square]
 
 
 def setup_animation(board, move, flipped):
@@ -726,11 +729,6 @@ def background_think(board_copy, engine, opponent, my_gen, settings):
                 return
             configure_engine_locked(engine, opponent.get("skill", 0),
                                     settings.get("bot_draw_score", 0))
-            try:
-                info = engine.analyse(board_copy, chess.engine.Limit(time=0.1))
-                local_score = extract_score(info)
-            except Exception:
-                local_score = None
 
             if is_blunder:
                 legal = list(board_copy.legal_moves)
@@ -738,8 +736,9 @@ def background_think(board_copy, engine, opponent, my_gen, settings):
             else:
                 limit = chess.engine.Limit(depth=int(opponent.get("depth", 2)),
                                            time=float(opponent.get("time", 0.2)))
-                result = engine.play(board_copy, limit)
+                result = engine.play(board_copy, limit, info=chess.engine.INFO_SCORE)
                 local_move = result.move
+                local_score = extract_score(result.info)
 
                 if int(settings.get("bot_draw_score", 0) or 0) > 0 and local_move:
                     exclude = []
@@ -753,8 +752,10 @@ def background_think(board_copy, engine, opponent, my_gen, settings):
                             if local_move not in exclude:
                                 exclude.append(local_move)
                             try:
-                                result = engine.play(board_copy, limit, exclude_moves=exclude)
+                                result = engine.play(board_copy, limit, exclude_moves=exclude,
+                                                     info=chess.engine.INFO_SCORE)
                                 local_move = result.move
+                                local_score = extract_score(result.info)
                             except Exception:
                                 break
                         else:
@@ -815,7 +816,12 @@ def draw_text_with_outline(surface, text, font, x, y, color, outline_color=(0, 0
     surface.blit(text_surf, (x, y))
 
 
+_ARROW_LAYER = None
+_ARROW_LAYER_KEY = None
+
+
 def draw_arrow(surface, start_pos, end_pos, color=(255, 255, 0, 180)):
+    global _ARROW_LAYER, _ARROW_LAYER_KEY
     dx = end_pos[0] - start_pos[0]
     dy = end_pos[1] - start_pos[1]
     length = math.hypot(dx, dy)
@@ -826,7 +832,12 @@ def draw_arrow(surface, start_pos, end_pos, color=(255, 255, 0, 180)):
     line_end_x = end_pos[0] - math.cos(angle) * (arrow_size - 5)
     line_end_y = end_pos[1] - math.sin(angle) * (arrow_size - 5)
 
-    arrow_surf = make_layer(WIDTH, HEIGHT)
+    key = (WIDTH, HEIGHT, UI_SCALE)
+    if _ARROW_LAYER is None or _ARROW_LAYER_KEY != key:
+        _ARROW_LAYER = make_layer(WIDTH, HEIGHT)
+        _ARROW_LAYER_KEY = key
+    arrow_surf = _ARROW_LAYER
+    arrow_surf.fill((0, 0, 0, 0))
     pygame.draw.line(arrow_surf, color, start_pos, (line_end_x, line_end_y), 11)
     left_x = end_pos[0] - math.cos(angle - math.pi / 6) * arrow_size
     left_y = end_pos[1] - math.sin(angle - math.pi / 6) * arrow_size
@@ -848,8 +859,12 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
     if inspect_moves is None:
         inspect_moves = []
 
-    is_check = board.is_check()
-    king_sq = board.king(board.turn) if is_check else None
+    try:
+        is_check = board.is_check()
+        king_sq = board.king(board.turn) if is_check else None
+    except Exception:
+        is_check = False
+        king_sq = None
 
     for row in range(8):
         for col in range(8):
@@ -879,27 +894,29 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
                 text_surf = font_coord.render(number, True, coord_color)
                 screen.blit(text_surf, (rect.x + 5, rect.y + 4))
 
-    for move in valid_moves:
-        cx, cy = sq_xy(move.to_square, flipped)
-        s = make_layer(SQ_SIZE, SQ_SIZE)
-        if board.piece_at(move.to_square):
-            pygame.draw.circle(s, (255, 0, 0, 170), (SQ_SIZE // 2, SQ_SIZE // 2),
-                               SQ_SIZE // 2 - 5, 6)
-        else:
-            pygame.draw.circle(s, (50, 50, 50, 105), (SQ_SIZE // 2, SQ_SIZE // 2),
-                               SQ_SIZE // 6)
-        screen.blit(s, (cx - SQ_SIZE // 2, cy - SQ_SIZE // 2))
+    if valid_moves or inspect_moves:
+        marker = make_layer(SQ_SIZE, SQ_SIZE)
+        for move in valid_moves:
+            cx, cy = sq_xy(move.to_square, flipped)
+            marker.fill((0, 0, 0, 0))
+            if board.piece_at(move.to_square):
+                pygame.draw.circle(marker, (255, 0, 0, 170), (SQ_SIZE // 2, SQ_SIZE // 2),
+                                   SQ_SIZE // 2 - 5, 6)
+            else:
+                pygame.draw.circle(marker, (50, 50, 50, 105), (SQ_SIZE // 2, SQ_SIZE // 2),
+                                   SQ_SIZE // 6)
+            screen.blit(marker, (cx - SQ_SIZE // 2, cy - SQ_SIZE // 2))
 
-    for move in inspect_moves:
-        cx, cy = sq_xy(move.to_square, flipped)
-        s = make_layer(SQ_SIZE, SQ_SIZE)
-        if board.piece_at(move.to_square):
-            pygame.draw.circle(s, (0, 150, 255, 180), (SQ_SIZE // 2, SQ_SIZE // 2),
-                               SQ_SIZE // 2 - 5, 6)
-        else:
-            pygame.draw.circle(s, (0, 150, 255, 150), (SQ_SIZE // 2, SQ_SIZE // 2),
-                               SQ_SIZE // 6)
-        screen.blit(s, (cx - SQ_SIZE // 2, cy - SQ_SIZE // 2))
+        for move in inspect_moves:
+            cx, cy = sq_xy(move.to_square, flipped)
+            marker.fill((0, 0, 0, 0))
+            if board.piece_at(move.to_square):
+                pygame.draw.circle(marker, (0, 150, 255, 180), (SQ_SIZE // 2, SQ_SIZE // 2),
+                                   SQ_SIZE // 2 - 5, 6)
+            else:
+                pygame.draw.circle(marker, (0, 150, 255, 150), (SQ_SIZE // 2, SQ_SIZE // 2),
+                                   SQ_SIZE // 6)
+            screen.blit(marker, (cx - SQ_SIZE // 2, cy - SQ_SIZE // 2))
 
     for square in chess.SQUARES:
         piece = board.piece_at(square)
@@ -1239,12 +1256,6 @@ def get_review_buttons():
     }
 
 
-def review_visible_start(total, review_index):
-    if total <= REVIEW_VISIBLE:
-        return 0
-    return max(0, min(total - REVIEW_VISIBLE, review_index - REVIEW_VISIBLE // 2))
-
-
 def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, paused,
                       autoplay, mouse_pos, message, message_color):
     bg_x = SIDEBAR_X
@@ -1573,11 +1584,12 @@ def draw_laser_sequence(screen, laser_board, elapsed, laser_pawns, king_pixel,
 # Main application
 # ---------------------------------------------------------------------------
 def find_engine_path():
-    for candidate in (os.path.join(BASE_DIR, "stockfish.exe"),
-                      os.path.join(os.getcwd(), "stockfish.exe")):
-        if os.path.exists(candidate):
-            return candidate
-    return "stockfish.exe"
+    for name in ("stockfish", "stockfish.exe"):
+        for base in (BASE_DIR, os.getcwd()):
+            candidate = os.path.join(base, name)
+            if os.path.exists(candidate):
+                return candidate
+    return "stockfish"
 
 
 def create_display(fullscreen):
@@ -1622,7 +1634,8 @@ def get_ui_events():
     for event in events:
         if event.type in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP,
                           pygame.MOUSEMOTION):
-            data = dict(event.dict)
+            data = dict(getattr(event, "dict", {}))
+            data.pop("type", None)
             if "pos" in data:
                 data["pos"] = (int(round(data["pos"][0] / UI_SCALE)),
                                int(round(data["pos"][1] / UI_SCALE)))
@@ -1885,6 +1898,7 @@ def main():
         nonlocal eval_score, eval_pending, load_modal, load_text, load_error
         nonlocal settings_open, review_index, review_gen, review_thread
         nonlocal analysis_thread, advice_text, advice_color, eval_gen
+        nonlocal toast_text, toast_color, toast_until
 
         selected_opponent = opponent
         if custom_board is None:
@@ -1973,6 +1987,8 @@ def main():
         load_modal = False
         load_text = ""
         load_error = ""
+        toast_text = ""
+        toast_until = 0
         advice_text = f"Игра против: {opponent.get('name', 'Бот')}"
         advice_color = (255, 255, 255)
         app_state = "PLAYING"
@@ -2643,6 +2659,12 @@ def main():
             elif game_state == "WHITE_BOT_THINKING":
                 if white_bot_result.get("done"):
                     move = white_bot_result.get("move")
+                    if not (move and move in board.legal_moves) and not board.is_game_over():
+                        legal = list(board.legal_moves)
+                        if legal:
+                            move = random.choice(legal)
+                            toast("Движок не ответил — выбран случайный ход",
+                                  (255, 190, 90), 2.0)
                     if move and move in board.legal_moves:
                         anim_piece, anim_start, anim_end, current_move_san, current_is_capture = setup_animation(
                             board, move, flip_board)
@@ -2665,6 +2687,12 @@ def main():
                         else:
                             advice_text, advice_color = "Равная игра.", (255, 255, 255)
                     move = bot_result.get("move")
+                    if not (move and move in board.legal_moves) and not board.is_game_over():
+                        legal = list(board.legal_moves)
+                        if legal:
+                            move = random.choice(legal)
+                            toast("Движок не ответил — выбран случайный ход",
+                                  (255, 190, 90), 2.0)
                     if move and move in board.legal_moves:
                         anim_piece, anim_start, anim_end, current_move_san, current_is_capture = setup_animation(
                             board, move, flip_board)
@@ -2698,6 +2726,7 @@ def main():
                             black_time = min(5999.0, black_time + time_inc)
                     anim_piece = None
                     current_move = None
+                    clear_hint()
                     if board.is_game_over():
                         play_sound("end", settings)
                     elif board.is_check():
