@@ -2393,10 +2393,8 @@ def main():
                     sidebar_dragging = False
                     set_board_offset(sidebar_collapsed)
                     continue
-                if (app_state in ("PLAYING", "REVIEW", "POST_GAME") and sidebar_collapsed
-                        and event.pos[0] >= SIDEBAR_X):
-                    continue
                 if (event.button == 1 and app_state in ("PLAYING", "REVIEW", "POST_GAME")
+                        and not sidebar_collapsed
                         and abs(event.pos[0] - SIDEBAR_X) <= 7):
                     sidebar_dragging = True
                     continue
@@ -2456,6 +2454,8 @@ def main():
 
                 if app_state == "REVIEW":
                     if event.button == 1:
+                        if sidebar_collapsed:
+                            continue
                         buttons = get_review_buttons()
                         if buttons["back"].collidepoint(event.pos):
                             app_state = "POST_GAME"
@@ -2535,7 +2535,7 @@ def main():
                         continue
 
                     # Sidebar buttons.
-                    if event.button == 1 and x >= SIDEBAR_X:
+                    if event.button == 1 and x >= SIDEBAR_X and not sidebar_collapsed:
                         buttons = get_play_buttons()
                         if buttons["undo"].collidepoint(event.pos):
                             undo_move()
