@@ -3092,6 +3092,28 @@ def main():
                 screen.blit(res_surf, (BOARD_X + BOARD_SIZE // 2 - res_surf.get_width() // 2,
                                        290))
                 post_game_buttons = []
+                btn_w, btn_h = 360, 52
+                bx = BOARD_X + (BOARD_SIZE - btn_w) // 2
+                by = 400
+                specs = [
+                    ("review", "Разбор партии", GREEN_BTN, GREEN_BTN_HOVER),
+                    ("mistakes", "Посмотреть в чем ошибки", RED_BTN, RED_BTN_HOVER),
+                    ("save_pgn", "Сохранить PGN", BLUE_BTN, BLUE_BTN_HOVER),
+                    ("copy_fen", "Копировать FEN", (75, 75, 88), BTN_HOVER),
+                    ("menu", "В главное меню", (70, 125, 85), (90, 160, 105)),
+                ]
+                for action, label, base, hover in specs:
+                    rect = pygame.Rect(bx, by, btn_w, btn_h)
+                    if action == "mistakes":
+                        if analysis_state.get("running"):
+                            label = f"Анализ... {analysis_state.get('progress', 0)}%"
+                            base, hover = (95, 55, 55), (95, 55, 55)
+                        elif analysis_state.get("done") and not analysis_state.get("blunders"):
+                            label = "Ошибок не найдено"
+                    draw_button(screen, rect, label, base, hover, mouse_pos,
+                                max_size=19, min_size=12)
+                    post_game_buttons.append((action, rect))
+                    by += btn_h + 12
             else:
                 post_game_buttons = draw_post_game(
                     screen, board, flip_board, post_game_result, post_game_color,
