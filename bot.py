@@ -8,6 +8,9 @@ import random
 import re
 import shutil
 import sys
+import lobby
+import artwork
+from game_rules import engine_move, game_result, move_rows, position_at, undo_count
 import threading
 
 import chess
@@ -23,14 +26,13 @@ from settings_store import (
     load_settings,
     save_settings,
 )
-from settings_ui import SettingsPanel
+from settings_ui import SettingsPanel, BOARD_THEMES
 from ui_widgets import (
     ScaledText,
     draw_button,
     draw_fitted_text,
     fit_text,
     get_font,
-    piece_font,
     set_ui_scale,
 )
 
@@ -46,7 +48,7 @@ SQ_SIZE = BOARD_SIZE // 8
 SIDEBAR_OX = 25
 BOARD_X = 0
 UI_SCALE = 1.0
-FPS = 240
+FPS = 60
 CTRL_MODS = pygame.KMOD_CTRL | pygame.KMOD_META
 
 
@@ -130,11 +132,9 @@ def _scale_point(point):
 
 def _scale_rect_value(rect):
     rect = pygame.Rect(rect)
-    return pygame.Rect(
-        int(round(rect.x * UI_SCALE)), int(round(rect.y * UI_SCALE)),
-        max(1, int(round(rect.width * UI_SCALE))),
-        max(1, int(round(rect.height * UI_SCALE))),
-    )
+    x, y = _scale_point(rect.topleft)
+    right, bottom = _scale_point(rect.bottomright)
+    return pygame.Rect(x, y, max(1, right - x), max(1, bottom - y))
 
 
 def _scale_width(width):
@@ -195,22 +195,22 @@ def install_scaled_draw():
     pygame.draw._chessbot_scaled = True
 
 # --- Colors ---
-WHITE_SQ = (240, 217, 181)
-BLACK_SQ = (181, 136, 99)
+WHITE_SQ = (230, 233, 213)
+BLACK_SQ = (101, 146, 137)
 HIGHLIGHT = (186, 202, 68)
 CHECK_SQ = (205, 80, 70)
 TEXT_COLOR = (255, 255, 255)
-BG_COLOR = (30, 30, 30)
-SIDEBAR_COLOR = (40, 40, 45)
+BG_COLOR = lobby.BG
+SIDEBAR_COLOR = lobby.PANEL
 CARD_COLOR = (52, 52, 58)
 BTN_COLOR = (70, 70, 70)
 BTN_HOVER = (100, 100, 100)
 BTN_TEXT = (255, 255, 255)
 AUTO_COLOR = (255, 100, 50)
-RED_BTN = (180, 60, 60)
-RED_BTN_HOVER = (220, 80, 80)
-GREEN_BTN = (60, 150, 60)
-GREEN_BTN_HOVER = (80, 200, 80)
+RED_BTN = (137, 55, 74)
+RED_BTN_HOVER = (176, 67, 87)
+GREEN_BTN = (26, 117, 101)
+GREEN_BTN_HOVER = (36, 138, 113)
 BLUE_BTN = (60, 100, 180)
 BLUE_BTN_HOVER = (80, 130, 220)
 ORANGE_BTN = (160, 115, 40)
@@ -221,8 +221,6 @@ PURPLE_BTN = (95, 55, 135)
 PURPLE_BTN_HOVER = (135, 85, 185)
 DARK_RED_BTN = (140, 25, 25)
 DARK_RED_BTN_HOVER = (190, 45, 45)
-LASER_COLOR = (255, 50, 50)
-LASER_GLOW = (255, 200, 200)
 TIMER_BG = (45, 45, 45)
 TIMER_TEXT = (255, 255, 255)
 TIMER_RED = (255, 80, 80)
@@ -233,7 +231,6 @@ ANN_INACCURACY = (255, 255, 100)
 ANN_MISTAKE = (255, 150, 50)
 ANN_BLUNDER = (255, 100, 100)
 
-PIECES = {"p": "♟", "n": "♞", "b": "♝", "r": "♜", "q": "♛", "k": "♚"}
 ANN_COLORS = {"!!": ANN_BRILLIANT, "!": ANN_GREAT, "?!": ANN_INACCURACY,
               "?": ANN_MISTAKE, "??": ANN_BLUNDER}
 
@@ -241,7 +238,7 @@ TIME_OPTIONS = [
     {"name": "Без таймера", "seconds": 0, "inc": 0},
     {"name": "Пуля 1+0", "seconds": 60, "inc": 0},
     {"name": "Пуля 2+1", "seconds": 120, "inc": 1},
-    {"name": "Пуля 3+2", "seconds": 180, "inc": 2},
+    {"name": "Блиц 3+2", "seconds": 180, "inc": 2},
     {"name": "Блиц 5+3", "seconds": 300, "inc": 3},
     {"name": "Рапид 10+5", "seconds": 600, "inc": 5},
 ]
@@ -275,6 +272,7 @@ def format_time(seconds):
         seconds = 0
     if seconds > 5999:
         return "--:--"
+    seconds = math.ceil(seconds)
     return f"{int(seconds // 60):02d}:{int(seconds % 60):02d}"
 
 
@@ -282,7 +280,8 @@ def format_eval(score):
     if score is None:
         return "—"
     if abs(score) > 9000:
-        return "МАТ"
+        distance = 10000 - abs(score)
+        return ("+" if score > 0 else "−") + f"M{distance}" if distance > 0 else "МАТ"
     if score == 0:
         return "0.00"
     return f"{score / 100:+.2f}"
@@ -326,7 +325,7 @@ def is_brilliant_move(board_before, move):
     """Heuristic: a non-pawn piece sacrificed (capturable by a cheaper piece)
     with a check or capture. Eval filter is applied by the caller."""
     piece = board_before.piece_at(move.from_square)
-    if piece is None or piece.color != chess.WHITE:
+    if piece is None or move not in board_before.legal_moves:
         return False
     if piece.piece_type in (chess.PAWN, chess.KING):
         return False
@@ -338,12 +337,12 @@ def is_brilliant_move(board_before, move):
     moved = after.piece_at(move.to_square)
     if moved is None:
         return False
-    attackers = after.attackers(after.turn, move.to_square)
-    if not attackers:
+    captured = board_before.piece_at(move.to_square)
+    if captured and PIECE_VALUES[captured.piece_type] >= PIECE_VALUES[moved.piece_type]:
         return False
-    cheapest = min(PIECE_VALUES[after.piece_at(sq).piece_type] for sq in attackers
-                   if after.piece_at(sq) is not None)
-    if cheapest >= PIECE_VALUES[moved.piece_type]:
+    if not any(reply.to_square == move.to_square and
+               PIECE_VALUES[after.piece_type_at(reply.from_square)] < PIECE_VALUES[moved.piece_type]
+               for reply in after.legal_moves):
         return False
     return after.is_check() or board_before.is_capture(move)
 
@@ -397,18 +396,20 @@ def parse_position_input(text):
         raise ValueError("Пустой ввод")
 
     flat = " ".join(raw.split())
-    try:
-        if len(flat.split(" ")) == 6:
+    if flat.split()[0].count("/") == 7:
+        try:
             board = chess.Board(flat)
-            return board, board.fen(), []
-    except Exception:
-        pass
+        except ValueError as exc:
+            raise ValueError("Проверьте поля FEN") from exc
+        if not board.is_valid():
+            raise ValueError("Недопустимая шахматная позиция")
+        return board, board.fen(), []
 
     try:
         game = chess.pgn.read_game(io.StringIO(raw))
     except Exception as exc:
         raise ValueError(f"Не удалось разобрать PGN/FEN: {exc}")
-    if game is None:
+    if game is None or game.errors:
         raise ValueError("Не удалось разобрать PGN/FEN")
     mainline_moves = list(game.mainline_moves())
     looks_like_pgn = ("[" in raw or "FEN" in game.headers or "SetUp" in game.headers
@@ -418,11 +419,13 @@ def parse_position_input(text):
         raise ValueError("Не удалось разобрать PGN/FEN")
 
     start_board = game.board()
+    if type(start_board) is not chess.Board or start_board.chess960 or not start_board.is_valid():
+        raise ValueError("Нужна корректная позиция классических шахмат")
     start_fen = start_board.fen()
     board = start_board.copy()
     sans = []
     for move in mainline_moves:
-        if move not in board.legal_moves:
+        if board.is_game_over() or move not in board.legal_moves:
             raise ValueError(f"Недопустимый ход в PGN: {move.uci()}")
         sans.append(board.san(move))
         board.push(move)
@@ -439,10 +442,7 @@ def export_pgn_text(start_fen, moves, result="*", white="Игрок",
     game.headers["White"] = white
     game.headers["Black"] = black
     game.headers["Result"] = result
-    try:
-        game.setup(chess.Board(start_fen))
-    except Exception:
-        pass
+    game.setup(chess.Board(start_fen))
     node = game
     for move in moves:
         node = node.add_variation(move)
@@ -515,12 +515,20 @@ def sq_xy(square, flipped=False):
     r = chess.square_rank(square)
     col = 7 - f if flipped else f
     row = r if flipped else 7 - r
-    return BOARD_X + col * SQ_SIZE + SQ_SIZE // 2, row * SQ_SIZE + SQ_SIZE // 2
+    rect = cell_rect(col, row)
+    return rect.center
+
+
+def cell_rect(col, row):
+    x = col * BOARD_SIZE // 8
+    y = row * BOARD_SIZE // 8
+    return pygame.Rect(BOARD_X + x, y, (col + 1) * BOARD_SIZE // 8 - x,
+                       (row + 1) * BOARD_SIZE // 8 - y)
 
 
 def xy_sq(x, y, flipped=False):
-    col = max(0, min(7, (int(x) - BOARD_X) // SQ_SIZE))
-    row = max(0, min(7, int(y) // SQ_SIZE))
+    col = max(0, min(7, ((int(x) - BOARD_X + 1) * 8 - 1) // BOARD_SIZE))
+    row = max(0, min(7, ((int(y) + 1) * 8 - 1) // BOARD_SIZE))
     f = 7 - col if flipped else col
     r = row if flipped else 7 - row
     return chess.square(f, r)
@@ -562,7 +570,7 @@ def get_promotion_buttons():
     gap = 20
     total_w = 4 * btn_w + 3 * gap
     start_x = BOARD_X + (BOARD_SIZE - total_w) // 2
-    start_y = (BOARD_SIZE - btn_h) // 2
+    start_y = (HEIGHT - btn_h) // 2
     buttons = []
     for i, pt in enumerate([chess.QUEEN, chess.ROOK, chess.BISHOP, chess.KNIGHT]):
         rect = pygame.Rect(start_x + i * (btn_w + gap), start_y, btn_w, btn_h)
@@ -644,10 +652,7 @@ def configure_engine_locked(engine, skill=20, draw_score=0):
     if "Draw Score" in engine.options:
         options["Draw Score"] = max(0, min(100, int(draw_score)))
     if options:
-        try:
-            engine.configure(options)
-        except Exception:
-            pass
+        engine.configure(options)
 
 
 def extract_score(info, fallback=None):
@@ -659,69 +664,46 @@ def extract_score(info, fallback=None):
 
 
 def background_analyse_game(start_fen, moves, engine, token, analysis_time):
-    try:
-        base = chess.Board(start_fen)
-    except Exception:
-        base = chess.Board()
+    board = chess.Board(start_fen)
+    turns, evals, best_moves = [], [], []
 
-    turns = []
-    probe = base.copy()
-    for move in moves:
-        turns.append(probe.turn)
-        try:
-            probe.push(move)
-        except Exception:
-            moves = moves[:len(turns) - 1]
-            break
+    def cancelled():
+        return analysis_state["token"] != token or analysis_state["cancel"]
 
-    evals = []
     try:
-        with engine_lock:
-            if analysis_state.get("token") != token or analysis_state.get("cancel"):
+        for index in range(len(moves) + 1):
+            if cancelled():
                 return
-            configure_engine_locked(engine, 20, 0)
-            info = engine.analyse(base, chess.engine.Limit(time=max(0.05, float(analysis_time))))
-            evals.append(extract_score(info, 0) or 0)
-    except Exception:
-        evals.append(0)
-
-    if analysis_state.get("token") == token:
-        analysis_state["progress"] = int(5 if moves else 100)
-
-    board = base.copy()
-    total = max(1, len(moves))
-    for i, move in enumerate(moves):
-        if analysis_state.get("token") != token or analysis_state.get("cancel"):
-            return
-        try:
-            board.push(move)
-        except Exception:
-            break
-        try:
-            with engine_lock:
-                if analysis_state.get("token") != token or analysis_state.get("cancel"):
-                    return
-                configure_engine_locked(engine, 20, 0)
-                info = engine.analyse(board, chess.engine.Limit(time=max(0.05, float(analysis_time))))
-                score = extract_score(info, evals[-1] if evals else 0)
-                evals.append(score)
-        except Exception:
-            evals.append(evals[-1] if evals else 0)
-        if analysis_state.get("token") == token:
-            analysis_state["progress"] = min(99, int(((i + 1) / total) * 100))
-
-    annotations, blunders, accuracy = compute_analysis(evals, turns)
-    if analysis_state.get("token") != token or analysis_state.get("cancel"):
-        return
-    analysis_state.update({
-        "evals": evals,
-        "annotations": annotations,
-        "blunders": blunders,
-        "accuracy": accuracy,
-        "progress": 100,
-        "running": False,
-        "done": True,
-    })
+            if index:
+                turns.append(board.turn)
+                board.push(moves[index - 1])
+            if board.is_game_over():
+                score = {None: 0, True: 10000, False: -10000}[board.outcome().winner]
+                best = None
+            else:
+                with engine_lock:
+                    if cancelled():
+                        return
+                    configure_engine_locked(engine)
+                    info = engine.analyse(board, chess.engine.Limit(time=analysis_time))
+                    score = extract_score(info)
+                    best = (info.get("pv") or [None])[0]
+                if score is None:
+                    raise ValueError("Нет оценки позиции")
+            if cancelled():
+                return
+            evals.append(score)
+            best_moves.append(best)
+            analysis_state["progress"] = int(100 * (index + 1) / (len(moves) + 1))
+        annotations, blunders, accuracy = compute_analysis(evals, turns)
+        if not cancelled():
+            analysis_state.update(evals=evals, annotations=annotations, blunders=blunders,
+                                  accuracy=accuracy, best_moves=best_moves, running=False,
+                                  done=True, progress=100)
+    except Exception as exc:
+        if not cancelled():
+            analysis_state.update(running=False, done=False, error=True)
+            print(f"Analysis error: {exc}")
 
 
 def background_review_analyse(board_copy, engine, index, gen, analysis_time):
@@ -775,91 +757,30 @@ def background_hint(board_copy, engine, gen):
             hint_result.update({"done": True, "move": None, "score": None})
 
 
-def background_think(board_copy, engine, opponent, my_gen, settings):
-    local_score = None
-    local_move = None
+def background_think(board_copy, engine, opponent, gen, settings, remaining=None, auto=False):
+    target = white_bot_result if auto else bot_result
+    move = score = None
     try:
-        is_blunder = random.random() < float(opponent.get("blunder", 0.0))
         with engine_lock:
-            if bot_result.get("gen") != my_gen:
+            if target["gen"] != gen:
                 return
-            configure_engine_locked(engine, opponent.get("skill", 0),
-                                    settings.get("bot_draw_score", 0))
-
-            if is_blunder:
-                legal = list(board_copy.legal_moves)
-                local_move = random.choice(legal) if legal else None
+            if not auto and random.random() < opponent["blunder"]:
+                move = random.choice(list(board_copy.legal_moves))
             else:
-                limit = chess.engine.Limit(depth=int(opponent.get("depth", 2)),
-                                           time=float(opponent.get("time", 0.2)))
-                result = engine.play(board_copy, limit, info=chess.engine.INFO_SCORE)
-                local_move = result.move
-                info = result.info or {}
-                local_score = extract_score(info) if "score" in info else None
-
-                if int(settings.get("bot_draw_score", 0) or 0) > 0 and local_move:
-                    exclude = []
-                    for _ in range(3):
-                        temp = board_copy.copy()
-                        try:
-                            temp.push(local_move)
-                        except Exception:
-                            break
-                        if temp.is_repetition(2) or temp.is_fifty_moves():
-                            if local_move not in exclude:
-                                exclude.append(local_move)
-                            try:
-                                result = engine.play(board_copy, limit, exclude_moves=exclude,
-                                                     info=chess.engine.INFO_SCORE)
-                                local_move = result.move
-                                info = result.info or {}
-                                local_score = extract_score(info) if "score" in info else None
-                            except Exception:
-                                break
-                        else:
-                            break
+                result = engine_move(
+                    engine, board_copy, 20 if auto else opponent["skill"],
+                    22 if auto else opponent["depth"],
+                    settings["white_bot_time"] if auto else opponent["time"],
+                    settings["white_bot_draw_score" if auto else "bot_draw_score"],
+                    remaining,
+                )
+                move = result.move
+                score = extract_score(result.info)
     except Exception as exc:
         print(f"Engine error: {exc}")
-        local_move = None
+    if target["gen"] == gen:
+        target.update(move=move, score=score, done=True)
 
-    if bot_result.get("gen") == my_gen:
-        bot_result.update({"move": local_move, "score": local_score, "done": True})
-
-
-def background_think_white(board_copy, engine, my_gen, settings):
-    local_move = None
-    try:
-        with engine_lock:
-            if white_bot_result.get("gen") != my_gen:
-                return
-            configure_engine_locked(engine, 20, settings.get("white_bot_draw_score", 0))
-            limit = chess.engine.Limit(depth=22, time=float(settings.get("white_bot_time", 3.0)))
-            result = engine.play(board_copy, limit)
-            local_move = result.move
-            if int(settings.get("white_bot_draw_score", 0) or 0) > 0 and local_move:
-                exclude = []
-                for _ in range(3):
-                    temp = board_copy.copy()
-                    try:
-                        temp.push(local_move)
-                    except Exception:
-                        break
-                    if temp.is_repetition(2) or temp.is_fifty_moves():
-                        if local_move not in exclude:
-                            exclude.append(local_move)
-                        try:
-                            result = engine.play(board_copy, limit, exclude_moves=exclude)
-                            local_move = result.move
-                        except Exception:
-                            break
-                    else:
-                        break
-    except Exception as exc:
-        print(f"Engine error: {exc}")
-        local_move = None
-
-    if white_bot_result.get("gen") == my_gen:
-        white_bot_result.update({"move": local_move, "done": True})
 
 # ---------------------------------------------------------------------------
 # Drawing: board and shared elements
@@ -924,8 +845,6 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
                last_move=None, white_time=None, black_time=None,
                brilliant_square=None):
     font_coord = get_font(max(10, int(SQ_SIZE * 15 / 112)), True)
-    font_piece = piece_font(max(28, int(SQ_SIZE * 84 / 112)))
-    font_timer = get_font(max(18, int(SQ_SIZE * 28 / 112)), True)
     if valid_moves is None:
         valid_moves = []
     if inspect_moves is None:
@@ -949,7 +868,7 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
             if is_check and square == king_sq:
                 color = CHECK_SQ
 
-            rect = pygame.Rect(BOARD_X + col * SQ_SIZE, row * SQ_SIZE, SQ_SIZE, SQ_SIZE)
+            rect = cell_rect(col, row)
             pygame.draw.rect(screen, color, rect)
 
             if selected_square is not None and square == selected_square:
@@ -990,81 +909,59 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
                                    SQ_SIZE // 6)
             screen.blit(marker, (cx - SQ_SIZE // 2, cy - SQ_SIZE // 2))
 
-    for square in chess.SQUARES:
-        piece = board.piece_at(square)
+    for square, piece in board.piece_map().items():
         if not piece:
             continue
         if anim_piece and square == anim_piece[1]:
             continue
         if drag_piece is not None and square == drag_from_sq:
             continue
-        piece_str = PIECES[piece.symbol().lower()]
-        cx, cy = sq_xy(square, flipped)
-        w, h = font_piece.size(piece_str)
-        x = cx - w // 2
-        y = cy - h // 2
-        if piece.color == chess.WHITE:
-            draw_text_with_outline(screen, piece_str, font_piece, x, y, (255, 255, 255))
-        else:
-            screen.blit(font_piece.render(piece_str, True, (0, 0, 0)), (x, y))
+        draw_piece(screen, piece, sq_xy(square, flipped))
 
     if anim_piece and anim_pos:
-        piece, _ = anim_piece
-        piece_str = PIECES[piece.symbol().lower()]
-        w, h = font_piece.size(piece_str)
-        x = anim_pos[0] - w // 2
-        y = anim_pos[1] - h // 2
-        if piece.color == chess.WHITE:
-            draw_text_with_outline(screen, piece_str, font_piece, x, y, (255, 255, 255))
-        else:
-            screen.blit(font_piece.render(piece_str, True, (0, 0, 0)), (x, y))
-
+        draw_piece(screen, anim_piece[0], anim_pos)
     if drag_piece is not None and drag_pos is not None:
-        piece_str = PIECES[drag_piece.symbol().lower()]
-        w, h = font_piece.size(piece_str)
-        x = drag_pos[0] - w // 2
-        y = drag_pos[1] - h // 2
-        if drag_piece.color == chess.WHITE:
-            draw_text_with_outline(screen, piece_str, font_piece, x, y, (255, 255, 255))
-        else:
-            screen.blit(font_piece.render(piece_str, True, (0, 0, 0)), (x, y))
+        draw_piece(screen, drag_piece, drag_pos)
 
     if brilliant_square is not None and board.piece_at(brilliant_square):
         draw_brilliant_badge(screen, brilliant_square, flipped)
 
     if white_time is not None and black_time is not None:
-        b_col = TIMER_RED if (black_time < 20 and board.turn == chess.BLACK) else TIMER_TEXT
-        b_surf = font_timer.render(format_time(black_time), True, b_col)
-        pygame.draw.rect(screen, TIMER_BG, (BOARD_X + 10, 10, 124, 42), border_radius=8)
-        screen.blit(b_surf, (BOARD_X + 22, 15))
+        # Compact mode keeps the clocks in the margin outside the board.
+        margin = max(BOARD_X, WIDTH - BOARD_X - BOARD_SIZE)
+        x = BOARD_X + BOARD_SIZE + (margin - 112) // 2
+        if margin >= 112:
+            for i, side in enumerate((flipped, not flipped)):
+                rect = pygame.Rect(x, 62 if i == 0 else BOARD_SIZE - 58, 112, 48)
+                seconds = white_time if side else black_time
+                pygame.draw.rect(screen, lobby.CARD, rect, border_radius=10)
+                draw_fitted_text(screen, format_time(seconds), rect,
+                                 TIMER_RED if seconds < 20 else lobby.WHITE, 24)
 
-        w_col = TIMER_RED if (white_time < 20 and board.turn == chess.WHITE) else TIMER_TEXT
-        w_surf = font_timer.render(format_time(white_time), True, w_col)
-        pygame.draw.rect(screen, TIMER_BG, (BOARD_X + 10, BOARD_SIZE - 52, 124, 42), border_radius=8)
-        screen.blit(w_surf, (BOARD_X + 22, BOARD_SIZE - 47))
+
+def draw_piece(screen, piece, center, size=None):
+    size = size or SQ_SIZE
+    shape = artwork.chess_piece(piece.symbol().lower(), piece.color)
+    artwork.blit_svg(screen, shape, (center[0] - size // 2, center[1] - size // 2, size, size))
 
 
-def draw_promotion_menu(screen):
+def draw_promotion_menu(screen, player):
     overlay = make_layer(BOARD_SIZE, HEIGHT)
     overlay.fill((0, 0, 0, 150))
     screen.blit(overlay, (BOARD_X, 0))
-    title = get_font(34, True).render("Выберите фигуру (Esc - отмена)", True, (255, 255, 255))
+    title = get_font(30, True).render("Выберите фигуру (Esc — отмена)", True, (255, 255, 255))
     screen.blit(title, (BOARD_X + BOARD_SIZE // 2 - title.get_width() // 2, HEIGHT // 2 - 155))
 
     buttons = get_promotion_buttons()
     mouse_pos = pygame.mouse.get_pos()
-    font_piece = piece_font(76)
-    piece_symbols = {chess.QUEEN: "♛", chess.ROOK: "♜", chess.BISHOP: "♝", chess.KNIGHT: "♞"}
     for rect, pt in buttons:
-        color = (220, 220, 220) if rect.collidepoint(mouse_pos) else (180, 180, 180)
-        pygame.draw.rect(screen, color, rect, border_radius=10)
-        pygame.draw.rect(screen, (0, 0, 0), rect, 3, border_radius=10)
-        text = font_piece.render(piece_symbols[pt], True, (0, 0, 0))
-        screen.blit(text, (rect.centerx - text.get_width() // 2,
-                           rect.centery - text.get_height() // 2))
+        lobby.tile(screen, rect, mouse_pos, rect.collidepoint(mouse_pos))
+        if not player:
+            pygame.draw.rect(screen, (177, 201, 202), rect.inflate(-5, -5), border_radius=8)
+        draw_piece(screen, chess.Piece(pt, player), rect.center, 90)
 
 
-def draw_eval_bar(surface, rect, score):
+def draw_eval_bar(surface, rect, score, with_text=True):
     rect = pygame.Rect(rect)
     pygame.draw.rect(surface, (45, 45, 50), rect, border_radius=5)
     prob = win_prob(score)
@@ -1073,7 +970,7 @@ def draw_eval_bar(surface, rect, score):
         pygame.draw.rect(surface, (235, 235, 235),
                          pygame.Rect(rect.x, rect.y, fill_w, rect.height), border_radius=5)
     pygame.draw.rect(surface, (100, 100, 110), rect, 1, border_radius=5)
-    if score is not None:
+    if with_text and score is not None:
         label = format_eval(score)
         font = get_font(13, True)
         text = font.render(label, True, (20, 20, 20) if prob > 0.5 else (245, 245, 245))
@@ -1118,7 +1015,7 @@ def draw_eval_graph(surface, rect, evals, current_index):
 
 def wrap_text(text, font, max_width, max_lines):
     lines = []
-    for paragraph in (text or "").splitlines() or [""]:
+    for paragraph in (text or "")[-max_lines * max_width:].splitlines() or [""]:
         words = paragraph.split(" ")
         line = ""
         for word in words:
@@ -1130,9 +1027,14 @@ def wrap_text(text, font, max_width, max_lines):
                     lines.append(line)
                 line = ""
                 while font.size(word)[0] > max_width:
-                    cut = len(word)
-                    while cut > 1 and font.size(word[:cut])[0] > max_width:
-                        cut -= 1
+                    lo, hi = 1, len(word)
+                    while lo < hi:
+                        mid = (lo + hi + 1) // 2
+                        if font.size(word[:mid])[0] <= max_width:
+                            lo = mid
+                        else:
+                            hi = mid - 1
+                    cut = lo
                     lines.append(word[:cut])
                     word = word[cut:]
                 line = word
@@ -1160,8 +1062,8 @@ def draw_load_modal(screen, text, error, mouse_pos):
     overlay = make_layer(WIDTH, HEIGHT)
     overlay.fill((0, 0, 0, 180))
     screen.blit(overlay, (0, 0))
-    panel = pygame.Rect((WIDTH - 690) // 2, 230, 690, 340)
-    pygame.draw.rect(screen, (38, 38, 44), panel, border_radius=16)
+    panel = pygame.Rect((WIDTH - 690) // 2, 230, 690, 385)
+    pygame.draw.rect(screen, lobby.PANEL, panel, border_radius=16)
     pygame.draw.rect(screen, (95, 95, 110), panel, 2, border_radius=16)
     title = get_font(30, True).render("Загрузить PGN или FEN", True, (255, 255, 255))
     screen.blit(title, (panel.centerx - title.get_width() // 2, panel.y + 20))
@@ -1170,15 +1072,16 @@ def draw_load_modal(screen, text, error, mouse_pos):
     screen.blit(hint, (panel.centerx - hint.get_width() // 2, panel.y + 62))
 
     box = pygame.Rect(panel.x + 30, panel.y + 96, panel.width - 60, 150)
-    pygame.draw.rect(screen, (24, 24, 28), box, border_radius=8)
-    pygame.draw.rect(screen, (100, 100, 120), box, 2, border_radius=8)
-    font_text = get_font(15)
-    lines = wrap_text(text + "▌", font_text, box.width - 20, 6)
+    pygame.draw.rect(screen, lobby.BG, box, border_radius=8)
+    pygame.draw.rect(screen, lobby.MINT, box, 2, border_radius=8)
+    font_text = get_font(16, name="consolas,dejavusansmono,monospace")
+    lines = wrap_text(text + "|", font_text, box.width - 20, 6)
     for i, line in enumerate(lines):
         screen.blit(font_text.render(line, True, (230, 230, 230)),
                     (box.x + 10, box.y + 8 + i * 22))
 
     if error:
+        error = error[:75]
         err_font = fit_text(error, panel.width - 60, 17, 12, bold=True)
         err = err_font.render(error, True, (255, 110, 110))
         screen.blit(err, (panel.centerx - err.get_width() // 2, box.bottom + 14))
@@ -1196,106 +1099,14 @@ def draw_load_modal(screen, text, error, mouse_pos):
 # ---------------------------------------------------------------------------
 # Menu
 # ---------------------------------------------------------------------------
-def draw_menu(screen, opponents, settings, selected_time_idx, mouse_pos):
-    screen.fill(BG_COLOR)
-    title = get_font(40, True).render("Выберите соперника", True, (255, 255, 255))
-    screen.blit(title, (WIDTH // 2 - title.get_width() // 2, 22))
+def draw_menu(screen, opponents, settings, selected_time_idx, mouse_pos,
+              selected=0, player=True, page=0):
+    return lobby.draw_setup(screen, opponents, settings, selected_time_idx, mouse_pos,
+                            TIME_OPTIONS, selected, player, page)
 
-    entries = list(opponents) + [custom_opponent(settings)]
-    total = len(entries)
-    cols = 4 if total > 9 else 3
-    rows = max(1, math.ceil(total / cols))
-    gap_x, gap_y = 16, 12
-    start_x = (WIDTH - (cols * 270 + (cols - 1) * gap_x)) // 2
-    start_y = 88
-    btn_w = 270
-    btn_h = 64 if rows <= 4 else max(48, int((400 - start_y - (rows - 1) * gap_y) / rows))
-    if rows > 4:
-        gap_y = 8
-
-    opp_buttons = []
-    for i, opp in enumerate(entries):
-        row, col = divmod(i, cols)
-        x = start_x + col * (btn_w + gap_x)
-        y = start_y + row * (btn_h + gap_y)
-        rect = pygame.Rect(x, y, btn_w, btn_h)
-        hovered = rect.collidepoint(mouse_pos)
-
-        if opp.get("is_adaptive"):
-            base, hover = PURPLE_BTN, PURPLE_BTN_HOVER
-            line1 = f"{opp.get('elo', 500)} ELO"
-            line2 = "Адаптивный бот"
-        elif opp.get("is_custom"):
-            base, hover = TEAL_BTN, TEAL_BTN_HOVER
-            line1 = "Свой уровень"
-            line2 = (f"Skill {int(opp.get('skill', 10))} · глубина {int(opp.get('depth', 8))}"
-                     f" · {float(opp.get('time', 0.5)):.1f}с")
-        elif opp.get("elo") == 9999:
-            base, hover = DARK_RED_BTN, DARK_RED_BTN_HOVER
-            line1 = f"{opp.get('elo')} ELO"
-            line2 = str(opp.get("name", ""))
-        else:
-            base, hover = BTN_COLOR, BTN_HOVER
-            line1 = f"{opp.get('elo')} ELO"
-            line2 = str(opp.get("name", ""))
-
-        color = hover if hovered else base
-        pygame.draw.rect(screen, color, rect, border_radius=10)
-        pygame.draw.rect(screen, (20, 20, 20), rect, 1, border_radius=10)
-        top = pygame.Rect(rect.x + 6, rect.y + 4, rect.width - 12, rect.height // 2 - 3)
-        bottom = pygame.Rect(rect.x + 6, rect.y + rect.height // 2 - 2, rect.width - 12,
-                             rect.height // 2 - 2)
-        draw_fitted_text(screen, line1, top, (240, 240, 240), max_size=19, min_size=12)
-        draw_fitted_text(screen, line2, bottom, (245, 245, 245), max_size=19, min_size=11)
-        opp_buttons.append((rect, opp))
-
-    grid_bottom = start_y + rows * btn_h + (rows - 1) * gap_y
-    time_title_y = max(grid_bottom + 18, 428)
-    time_title = get_font(27, True).render(
-        "Контроль времени:  (формат М:СС + инкремент)", True, (210, 210, 210))
-    screen.blit(time_title, (WIDTH // 2 - time_title.get_width() // 2, time_title_y))
-
-    t_count = len(TIME_OPTIONS)
-    t_w = 176
-    t_gap = 10
-    t_start_x = (WIDTH - (t_count * t_w + (t_count - 1) * t_gap)) // 2
-    t_y = time_title_y + 40
-    t_h = 46
-    time_buttons = []
-    for i, opt in enumerate(TIME_OPTIONS):
-        rect = pygame.Rect(t_start_x + i * (t_w + t_gap), t_y, t_w, t_h)
-        is_selected = (i == selected_time_idx)
-        base = GREEN_BTN if is_selected else BTN_COLOR
-        hover = GREEN_BTN_HOVER if is_selected else BTN_HOVER
-        draw_button(screen, rect, opt["name"], base, hover, mouse_pos,
-                    max_size=18, min_size=11, selected=is_selected)
-        time_buttons.append((rect, i))
-
-    action_y = t_y + t_h + 32
-    action_w, action_h = 250, 50
-    settings_rect = pygame.Rect(WIDTH // 2 - action_w - 12, action_y, action_w, action_h)
-    load_rect = pygame.Rect(WIDTH // 2 + 12, action_y, action_w, action_h)
-    draw_button(screen, settings_rect, "Настройки", BLUE_BTN, BLUE_BTN_HOVER,
-                mouse_pos, max_size=20, min_size=13)
-    draw_button(screen, load_rect, "Загрузить PGN/FEN", TEAL_BTN, TEAL_BTN_HOVER,
-                mouse_pos, max_size=20, min_size=13)
-    action_buttons = {"settings": settings_rect, "load": load_rect}
-
-    font_hint = get_font(16)
-    hints = [
-        "G+J — авто-игра · F — переворот доски · P — пауза · U — отмена хода · H — подсказка",
-        "В игре: ПКМ — стрелки · колесо мыши — очередь ходов · C — копировать FEN · Ctrl+S — PGN",
-    ]
-    hy = action_y + action_h + 26
-    for line in hints:
-        surf = font_hint.render(line, True, (150, 150, 160))
-        screen.blit(surf, (WIDTH // 2 - surf.get_width() // 2, hy))
-        hy += 24
-
-    return opp_buttons, time_buttons, action_buttons
 
 # ---------------------------------------------------------------------------
-# Sidebars / post-game / laser
+# Sidebars / post-game
 # ---------------------------------------------------------------------------
 PLAY_BUTTONS_Y = 552
 REVIEW_MOVES_Y = 86
@@ -1314,25 +1125,15 @@ def panel_toggle_rect():
 def draw_panel_toggle(screen, collapsed, mouse_pos):
     rect = panel_toggle_rect()
     hover = rect.collidepoint(mouse_pos)
-    base = (120, 70, 70) if not collapsed else (60, 110, 80)
-    hover_col = (170, 85, 85) if not collapsed else (80, 150, 105)
+    base = lobby.CARD
+    hover_col = lobby.HOVER
     pygame.draw.rect(screen, hover_col if hover else base, rect, border_radius=8)
     pygame.draw.rect(screen, (190, 190, 200), rect, 1, border_radius=8)
-    pad = 11
-    if collapsed:
-        points = [(rect.left + pad, rect.centery + 1),
-                  (rect.centerx - 2, rect.bottom - pad),
-                  (rect.right - pad, rect.top + pad + 2)]
-    else:
-        points = [(rect.left + pad, rect.top + pad),
-                  (rect.right - pad, rect.bottom - pad),
-                  (rect.right - pad, rect.top + pad),
-                  (rect.left + pad, rect.bottom - pad)]
-    if collapsed:
-        pygame.draw.lines(screen, (245, 245, 245), False, points, 3)
-    else:
-        pygame.draw.line(screen, (245, 245, 245), points[0], points[1], 3)
-        pygame.draw.line(screen, (245, 245, 245), points[2], points[3], 3)
+    # A panel icon avoids confusing collapse with closing the application.
+    pygame.draw.rect(screen, lobby.WHITE, rect.inflate(-14, -18), 2, border_radius=3)
+    x = rect.centerx + 3
+    pygame.draw.line(screen, lobby.MINT if collapsed else lobby.WHITE,
+                     (x, rect.centery - 8), (x, rect.centery + 8), 2)
 
 
 def draw_divider(screen, mouse_pos):
@@ -1356,7 +1157,8 @@ def get_play_buttons():
         "flip": pygame.Rect(x0 + colw + gap, y + 56, colw, 46),
         "fen": pygame.Rect(x0, y + 112, colw, 46),
         "pgn": pygame.Rect(x0 + colw + gap, y + 112, colw, 46),
-        "resign": pygame.Rect(x0, y + 168, cw, 48),
+        "resign": pygame.Rect(x0, y + 168, colw, 48),
+        "menu": pygame.Rect(x0 + colw + gap, y + 168, colw, 48),
     }
 
 
@@ -1375,7 +1177,8 @@ def get_review_buttons():
 
 
 def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, paused,
-                      autoplay, mouse_pos, message, message_color):
+                      autoplay, mouse_pos, message, message_color, player=True,
+                      times=None, turn=True, start_ply=0):
     bg_x = SIDEBAR_X
     cw = sidebar_content_width()
     inner_w = cw - 25
@@ -1383,19 +1186,27 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
     draw_divider(screen, mouse_pos)
     x0 = SIDEBAR_X + SIDEBAR_OX
 
-    title = get_font(28, True).render("Партия", True, (255, 255, 255))
-    screen.blit(title, (x0 + 25, 16))
-    opp_name = opponent.get("name", "Бот") if opponent else "Бот"
-    if opponent and opponent.get("is_custom"):
-        opp_name = (f"Свой уровень: Skill {int(opponent.get('skill', 10))}, "
-                    f"глубина {int(opponent.get('depth', 8))}")
-    font_opp = fit_text(opp_name, inner_w, 16, 11, bold=True)
-    screen.blit(font_opp.render(opp_name, True, (190, 190, 200)), (x0 + 25, 50))
-
-    score_text = f"Оценка: {format_eval(eval_score)}"
-    screen.blit(get_font(23, True).render(score_text, True, sel_color(eval_score)),
-                (x0 + 25, 74))
-    draw_eval_bar(screen, pygame.Rect(x0 + 25, 108, inner_w, 16), eval_score)
+    name = lobby.opponent_name(opponent) if opponent else "Бот"
+    key = artwork.identity(opponent) if opponent else "custom"
+    artwork.blit_svg(screen, artwork.badge(key), (x0, 10, 48, 48))
+    draw_fitted_text(screen, name, (x0 + 51, 5, cw - 79, 32), lobby.WHITE, 22, align="left")
+    if opponent:
+        draw_fitted_text(screen, lobby.rating(opponent), (x0 + 51, 33, cw - 65, 24),
+                         lobby.SUB, 15, align="left")
+    for idx, side in enumerate((True, False)):
+        rect = pygame.Rect(x0 + idx * ((cw + 12) // 2), 73, (cw - 12) // 2, 70)
+        active = turn == side and not paused
+        pygame.draw.rect(screen, lobby.FOCUS if active else lobby.CARD, rect, border_radius=12)
+        if active:
+            pygame.draw.rect(screen, lobby.MINT, rect, 2, border_radius=12)
+        label = ("Белые" if side else "Чёрные") + (" · Вы" if side == player else " · Бот")
+        draw_fitted_text(screen, label, (rect.x, 78, rect.w, 24), lobby.SUB, 15)
+        value = format_time(times[idx]) if times else "Без таймера"
+        color = TIMER_RED if times and times[idx] < 20 else lobby.WHITE
+        draw_fitted_text(screen, value, (rect.x, 101, rect.w, 36), color, 26 if times else 17)
+    draw_eval_bar(screen, pygame.Rect(x0, 159, cw, 9), eval_score, with_text=False)
+    draw_fitted_text(screen, format_eval(eval_score), (x0 + cw - 102, 177, 110, 30),
+                     lobby.WHITE, 17, align="right")
 
     if paused:
         status, status_col = "|| ПАУЗА", ORANGE_BTN_HOVER
@@ -1408,67 +1219,56 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
     elif game_state in ("ANIMATING_PLAYER", "ANIMATING_BOT"):
         status, status_col = "● Ход...", (200, 200, 200)
     else:
-        status, status_col = "● Ваш ход", (120, 235, 140)
+        status, status_col = "● Ваш ход", lobby.MINT
     if autoplay:
         status += "  ·  АВТО-ИГРА"
         status_col = AUTO_COLOR
-    screen.blit(fit_text(status, inner_w, 16, 11, bold=True).render(status, True, status_col),
-                (x0 + 25, 132))
-
-    # Moves list: 13 full-move rows (26 half-moves) per page.
-    list_top = 156
+    draw_fitted_text(screen, status, (x0 - 8, 177, cw - 75, 30), status_col, 17, align="left")
+    pygame.draw.rect(screen, lobby.BG, (x0, 225, cw, 308), border_radius=12)
+    for col, header in enumerate(("Белые", "Чёрные")):
+        w = (cw - 64) // 2
+        draw_fitted_text(screen, header, (x0 + 60 + col * w, 232, w, 28),
+                         lobby.SUB, 15, align="left")
+    pygame.draw.line(screen, lobby.EDGE, (x0 + 14, 267), (x0 + cw - 14, 267))
     if not move_sans:
-        screen.blit(get_font(15).render("Ходов пока нет", True, (130, 130, 140)),
-                    (x0 + 25, list_top + 4))
-    else:
-        visible_pairs = 13
-        total_pairs = (len(move_sans) + 1) // 2
-        start_pair = max(0, total_pairs - visible_pairs)
-        for row, pair in enumerate(range(start_pair, total_pairs)):
-            y = list_top + row * 29
-            i_white = pair * 2
-            i_black = pair * 2 + 1
-            if (i_white == len(move_sans) - 1) or (i_black == len(move_sans) - 1):
-                pygame.draw.rect(screen, (62, 62, 72),
-                                 (x0 - 9, y - 2, cw + 18, 26), border_radius=4)
-            screen.blit(get_font(14, True).render(f"{pair + 1}.", True, (140, 140, 150)),
-                        (x0 + 22, y + 2))
-            colw = (cw - 58) // 2
-            if i_white < len(move_sans):
-                white_last = (i_white == len(move_sans) - 1)
-                san = move_sans[i_white]
-                screen.blit(fit_text(san, max(60, colw - 12), 16, 11, bold=True).render(
-                    san, True, (255, 255, 120) if white_last else (225, 225, 225)),
-                    (x0 + 58, y))
-            if i_black < len(move_sans):
-                black_last = (i_black == len(move_sans) - 1)
-                san = move_sans[i_black]
-                screen.blit(fit_text(san, max(60, colw - 12), 16, 11, bold=True).render(
-                    san, True, (255, 255, 120) if black_last else (225, 225, 225)),
-                    (x0 + 58 + colw, y))
-
+        draw_piece(screen, chess.Piece(chess.KNIGHT, True), (x0 + cw // 2, 365), 62)
+        draw_fitted_text(screen, "Здесь появятся ходы партии", (x0, 407, cw, 42), lobby.SUB, 16, bold=True)
+    rows = move_rows(len(move_sans), start_ply, len(move_sans), 8)
+    for row, (number, white, black) in enumerate(rows):
+        y = 274 + row * 31
+        if len(move_sans) - 1 in (white, black):
+            pygame.draw.rect(screen, lobby.CARD, (x0 + 6, y, cw - 12, 28), border_radius=6)
+        draw_fitted_text(screen, f"{number}.", (x0 + 6, y, 56, 27), lobby.SUB, 15)
+        for col, idx in enumerate((white, black)):
+            if 0 <= idx < len(move_sans):
+                width = (cw - 64) // 2
+                color = lobby.MINT if idx == len(move_sans) - 1 else lobby.WHITE
+                draw_fitted_text(screen, move_sans[idx], (x0 + 60 + col * width, y, width, 27),
+                                 color, 17, align="left")
     buttons = get_play_buttons()
     pause_label = "Продолжить (P)" if paused else "Пауза (P)"
-    draw_button(screen, buttons["undo"], "Отмена (U)", (55, 95, 170), BLUE_BTN_HOVER,
+    draw_button(screen, buttons["undo"], "Отмена (U)", lobby.CARD, lobby.HOVER,
                 mouse_pos, max_size=17, min_size=11)
-    draw_button(screen, buttons["hint"], "Подсказка (H)", (45, 130, 105), TEAL_BTN_HOVER,
+    draw_button(screen, buttons["hint"], "Подсказка (H)", (33, 113, 101), TEAL_BTN_HOVER,
                 mouse_pos, max_size=17, min_size=11)
-    draw_button(screen, buttons["pause"], pause_label, ORANGE_BTN, ORANGE_BTN_HOVER,
+    draw_button(screen, buttons["pause"], pause_label, lobby.CARD, lobby.HOVER,
                 mouse_pos, max_size=17, min_size=11, selected=paused)
-    draw_button(screen, buttons["flip"], "Перевернуть (F)", (75, 75, 88), BTN_HOVER,
+    draw_button(screen, buttons["flip"], "Перевернуть (F)", lobby.CARD, lobby.HOVER,
                 mouse_pos, max_size=17, min_size=11)
-    draw_button(screen, buttons["fen"], "Копировать FEN", (70, 70, 82), BTN_HOVER,
+    draw_button(screen, buttons["fen"], "Копировать FEN", lobby.CARD, lobby.HOVER,
                 mouse_pos, max_size=16, min_size=10)
-    draw_button(screen, buttons["pgn"], "Сохранить PGN", (70, 70, 82), BTN_HOVER,
+    draw_button(screen, buttons["pgn"], "Сохранить PGN", lobby.CARD, lobby.HOVER,
                 mouse_pos, max_size=16, min_size=10)
+    draw_button(screen, buttons["menu"], "В меню (Esc)", lobby.CARD, lobby.HOVER, mouse_pos, max_size=17)
     draw_button(screen, buttons["resign"], "Сдаться", RED_BTN, RED_BTN_HOVER,
                 mouse_pos, max_size=18, min_size=12)
 
-    font_msg = get_font(15)
-    lines = wrap_text(message, font_msg, inner_w, 4)
+    pygame.draw.line(screen, lobby.EDGE, (x0, 790), (x0 + cw, 790))
+    font_msg = get_font(15, True)
+    lines = wrap_text(message, font_msg, cw, 4)
     for idx, line in enumerate(lines):
         surf = font_msg.render(line, True, message_color)
-        screen.blit(surf, (x0 + 25, 788 + idx * 21))
+        screen.blit(surf, (x0, 802 + idx * 21))
 
 
 def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_state,
@@ -1480,39 +1280,31 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
     draw_divider(screen, mouse_pos)
     x0 = SIDEBAR_X + SIDEBAR_OX
 
-    title = get_font(28, True).render("Разбор партии", True, (255, 255, 255))
-    screen.blit(title, (x0 + 25, 16))
+    title = get_font(25, True).render("Разбор партии", True, lobby.WHITE)
+    screen.blit(title, (x0, 14))
     instr_text = "← / → ходы · клик по списку · R назад"
     instr = fit_text(instr_text, inner_w, 14, 10).render(instr_text, True, (180, 180, 190))
-    screen.blit(instr, (x0 + 25, 56))
+    screen.blit(instr, (x0, 52))
+    pygame.draw.rect(screen, lobby.BG, (x0 - 8, 77, cw + 16, 375), border_radius=12)
 
     total = len(move_sans)
-    total_pairs = (total + 1) // 2
-    current_pair = (review_index - 1) // 2 if review_index > 0 else -1
-    if total_pairs <= REVIEW_VISIBLE:
-        start_pair = 0
-    else:
-        start_pair = max(0, min(total_pairs - REVIEW_VISIBLE,
-                                current_pair - REVIEW_VISIBLE // 2))
-    end_pair = min(total_pairs, start_pair + REVIEW_VISIBLE)
+    rows = move_rows(total, review_board.ply() - review_index, review_index, REVIEW_VISIBLE)
     annotations = analysis_state.get("annotations", {}) if show_annotations else {}
     colw = (cw - 56) // 2
-    for pair in range(start_pair, end_pair):
-        y = REVIEW_MOVES_Y + (pair - start_pair) * REVIEW_ROW_H
+    for row, (number, i_white, i_black) in enumerate(rows):
+        y = REVIEW_MOVES_Y + row * REVIEW_ROW_H
         row_rect = pygame.Rect(x0 - 9, y - 2, cw + 18, REVIEW_ROW_H - 2)
-        i_white = pair * 2
-        i_black = pair * 2 + 1
         is_current_pair = any(idx == review_index - 1 for idx in (i_white, i_black))
         if is_current_pair:
-            pygame.draw.rect(screen, (62, 62, 78), row_rect, border_radius=4)
+            pygame.draw.rect(screen, lobby.FOCUS, row_rect, border_radius=4)
         elif row_rect.collidepoint(mouse_pos):
-            pygame.draw.rect(screen, (48, 48, 56), row_rect, border_radius=4)
+            pygame.draw.rect(screen, lobby.CARD, row_rect, border_radius=4)
 
-        screen.blit(get_font(14, True).render(f"{pair + 1}.", True, (145, 145, 155)),
+        screen.blit(get_font(14, True).render(f"{number}.", True, (145, 145, 155)),
                     (x0 + 22, y + 2))
-        if i_white < total:
+        if 0 <= i_white < total:
             san = move_sans[i_white]
-            color = (255, 255, 110) if i_white == review_index - 1 else (220, 220, 220)
+            color = lobby.MINT if i_white == review_index - 1 else (220, 220, 220)
             screen.blit(fit_text(san, max(56, colw - 28), 16, 11, bold=True).render(
                 san, True, color), (x0 + 56, y))
             ann = annotations.get(i_white, "")
@@ -1522,7 +1314,7 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
                     (x0 + 56 + max(56, colw - 28) + 8, y))
         if i_black < total:
             san = move_sans[i_black]
-            color = (255, 255, 110) if i_black == review_index - 1 else (220, 220, 220)
+            color = lobby.MINT if i_black == review_index - 1 else (220, 220, 220)
             black_x = x0 + 56 + colw
             screen.blit(fit_text(san, max(56, colw - 36), 16, 11, bold=True).render(
                 san, True, color), (black_x, y))
@@ -1551,7 +1343,7 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
             best_san = review_board.san(best_move)
         except Exception:
             best_san = best_move.uci()
-    best_text = f"Лучший ход: {best_san}" if best_san else "Лучший ход: …"
+    best_text = f"Лучший ход: {best_san}" if best_san else ("Партия завершена" if review_board.is_game_over() else "Лучший ход: …")
     screen.blit(fit_text(best_text, inner_w, 18, 11, bold=True).render(best_text, True, (120, 205, 255)),
                 (x0 + 25, 594))
 
@@ -1567,6 +1359,8 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
 
     if analysis_state.get("running"):
         status, status_col = f"Анализ партии: {analysis_state.get('progress', 0)}%", AUTO_COLOR
+    elif analysis_state.get("error"):
+        status, status_col = "Ошибка движка. Повторите анализ", ANN_BLUNDER
     elif analysis_state.get("done"):
         status, status_col = "Анализ партии готов", (130, 235, 140)
     else:
@@ -1577,19 +1371,19 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
     buttons = get_review_buttons()
     toggle_label = "Стоп анализ" if analysis_state.get("running") else (
         "Переразбор" if analysis_state.get("done") else "Запустить разбор")
-    draw_button(screen, buttons["next_mistake"], "След. ошибка", (55, 95, 170),
-                BLUE_BTN_HOVER, mouse_pos, max_size=17, min_size=11)
-    draw_button(screen, buttons["toggle_analysis"], toggle_label, ORANGE_BTN,
-                ORANGE_BTN_HOVER, mouse_pos, max_size=17, min_size=10)
-    draw_button(screen, buttons["menu"], "В меню", (75, 75, 88), BTN_HOVER,
+    draw_button(screen, buttons["next_mistake"], "След. ошибка", (32, 115, 99),
+                TEAL_BTN_HOVER, mouse_pos, max_size=17, min_size=11)
+    draw_button(screen, buttons["toggle_analysis"], toggle_label, lobby.CARD,
+                lobby.HOVER, mouse_pos, max_size=17, min_size=10)
+    draw_button(screen, buttons["menu"], "В меню", lobby.CARD, lobby.HOVER,
                 mouse_pos, max_size=17, min_size=11)
     draw_button(screen, buttons["back"], "Назад (R)", GREEN_BTN, GREEN_BTN_HOVER,
                 mouse_pos, max_size=17, min_size=11)
 
-    font_msg = get_font(14)
-    lines = wrap_text(message, font_msg, inner_w, 4)
+    font_msg = get_font(15, True)
+    lines = wrap_text(message, font_msg, cw, 4)
     for idx, line in enumerate(lines):
-        screen.blit(font_msg.render(line, True, message_color), (x0 + 25, 812 + idx * 20))
+        screen.blit(font_msg.render(line, True, message_color), (x0, 808 + idx * 20))
 
 
 def draw_post_game(screen, board, flipped, result_text, result_color, analysis_state,
@@ -1598,7 +1392,7 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
     last_move = board.peek() if board.move_stack else None
     draw_board(screen, board, flipped=flipped, last_move=last_move)
     overlay = make_layer(BOARD_SIZE, HEIGHT)
-    overlay.fill((0, 0, 0, 190))
+    overlay.fill((6, 16, 23, 36))
     screen.blit(overlay, (BOARD_X, 0))
 
     bg_x = SIDEBAR_X
@@ -1614,15 +1408,16 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
     draw_fitted_text(screen, result_text, title_rect, result_color, max_size=36, min_size=16)
 
     buttons = []
-    btn_w, btn_h = cw - 25, 54
-    bx = x0 + 25
+    btn_w, btn_h = cw, 54
+    bx = x0
     by = 200
     specs = [
         ("review", "Разбор партии", GREEN_BTN, GREEN_BTN_HOVER),
-        ("mistakes", "Посмотреть в чем ошибки", RED_BTN, RED_BTN_HOVER),
-        ("save_pgn", "Сохранить PGN", BLUE_BTN, BLUE_BTN_HOVER),
-        ("copy_fen", "Копировать FEN", (75, 75, 88), BTN_HOVER),
-        ("menu", "В главное меню", (70, 125, 85), (90, 160, 105)),
+        ("mistakes", "Перейти к ошибкам", lobby.CARD, lobby.HOVER),
+        ("save_pgn", "Сохранить PGN", lobby.CARD, lobby.HOVER),
+        ("copy_fen", "Копировать FEN", lobby.CARD, lobby.HOVER),
+        ("rematch", "Сыграть ещё раз", lobby.CARD, lobby.HOVER),
+        ("menu", "В главное меню", lobby.CARD, lobby.HOVER),
     ]
     for action, label, base, hover in specs:
         rect = pygame.Rect(bx, by, btn_w, btn_h)
@@ -1638,92 +1433,36 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
 
     accuracy = analysis_state.get("accuracy", {}) or {}
     if analysis_state.get("done"):
+        draw_eval_graph(screen, pygame.Rect(x0, 666, cw, 112), analysis_state.get("evals", []),
+                        len(board.move_stack))
         w_acc, b_acc = accuracy.get("white"), accuracy.get("black")
         if w_acc is not None or b_acc is not None:
             acc = (f"Точность: белые {w_acc if w_acc is not None else '—'}% · "
                    f"чёрные {b_acc if b_acc is not None else '—'}%")
             surf = fit_text(acc, inner_w, 16, 11, bold=True).render(acc, True, (205, 205, 215))
-            screen.blit(surf, (x0 + 25, by + 8))
+            screen.blit(surf, (x0, by + 8))
 
-    font_msg = get_font(14)
-    lines = wrap_text(message, font_msg, inner_w, 4)
+    font_msg = get_font(15, True)
+    lines = wrap_text(message, font_msg, cw, 4)
     for idx, line in enumerate(lines):
-        screen.blit(font_msg.render(line, True, message_color), (x0 + 25, 820 + idx * 20))
+        screen.blit(font_msg.render(line, True, message_color), (x0, 808 + idx * 20))
 
     return buttons
-
-
-def draw_laser_sequence(screen, laser_board, elapsed, laser_pawns, king_pixel,
-                        explosions, laser_rect, flip_board=False):
-    font_big = get_font(40, True)
-    overlay = make_layer(BOARD_SIZE, HEIGHT)
-    overlay.fill((0, 0, 0, 180))
-    draw_board(screen, laser_board, flipped=flip_board)
-    screen.blit(overlay, (BOARD_X, 0))
-
-    if elapsed < 2.0:
-        text = font_big.render("РЕЖИМ ЛАЗЕРОВ", True, LASER_COLOR)
-        screen.blit(text, (BOARD_X + BOARD_SIZE // 2 - text.get_width() // 2, 50))
-        for i, sq in enumerate(laser_pawns):
-            if elapsed > 0.2 + i * 0.1:
-                px, py = sq_xy(sq, flip_board)
-                pygame.draw.line(screen, LASER_GLOW, (px, 0), (px, py), 10)
-                pygame.draw.line(screen, LASER_COLOR, (px, 0), (px, py), 4)
-                if not any(math.hypot(e[0] - px, e[1] - py) < 5 for e in explosions):
-                    explosions.append([px, py, 40])
-    elif elapsed < 5.0:
-        text = font_big.render("КОРОЛЬ В ПАНИКЕ", True, LASER_COLOR)
-        screen.blit(text, (BOARD_X + BOARD_SIZE // 2 - text.get_width() // 2, 50))
-        if random.random() < 0.2:
-            king_pixel[0] = random.randint(BOARD_X + 100, BOARD_X + BOARD_SIZE - 100)
-            king_pixel[1] = random.randint(100, BOARD_SIZE - 100)
-        font_king = piece_font(80)
-        king_surf = font_king.render("♚", True, (0, 0, 0))
-        screen.blit(king_surf, (king_pixel[0] - 40, king_pixel[1] - 40))
-        for _ in range(8):
-            target_x = random.randint(BOARD_X + 50, BOARD_X + BOARD_SIZE - 50)
-            target_y = random.randint(50, BOARD_SIZE - 50)
-            start_x = random.choice([BOARD_X, BOARD_X + BOARD_SIZE])
-            pygame.draw.line(screen, LASER_GLOW, (start_x, random.randint(0, HEIGHT)),
-                             (target_x, target_y), 8)
-            pygame.draw.line(screen, LASER_COLOR, (start_x, random.randint(0, HEIGHT)),
-                             (target_x, target_y), 3)
-    elif elapsed < 8.0:
-        text = font_big.render("СДАВАЙСЯ!", True, (100, 255, 100))
-        screen.blit(text, (BOARD_X + BOARD_SIZE // 2 - text.get_width() // 2, 50))
-        laser_rect.width = max(60, laser_rect.width - 10)
-        laser_rect.height = max(60, laser_rect.height - 10)
-        laser_rect.center = (BOARD_X + BOARD_SIZE // 2, HEIGHT // 2)
-        pygame.draw.rect(screen, LASER_GLOW, laser_rect, 12)
-        pygame.draw.rect(screen, LASER_COLOR, laser_rect, 4)
-        font_king = piece_font(80)
-        king_surf = font_king.render("♚", True, (255, 0, 0))
-        screen.blit(king_surf, (laser_rect.centerx - 40, laser_rect.centery - 40))
-    else:
-        text = font_big.render("ПОБЕДА!", True, (100, 255, 100))
-        screen.blit(text, (BOARD_X + BOARD_SIZE // 2 - text.get_width() // 2, 50))
-
-    for exp in explosions:
-        pygame.draw.circle(screen, (255, 100, 0), (int(exp[0]), int(exp[1])),
-                           int(exp[2]), int(max(1, exp[2] // 2)))
-        exp[2] -= 1
-    explosions[:] = [e for e in explosions if e[2] > 0]
 
 
 # ---------------------------------------------------------------------------
 # Main application
 # ---------------------------------------------------------------------------
 def find_engine_path():
-    names = ["stockfish", "stockfish.exe"]
+    names = ["stockfish.exe", "stockfish"] if os.name == "nt" else ["stockfish"]
     if sys.platform == "darwin":
         machine = os.uname().machine.lower()
         arch = "arm64" if machine in ("arm64", "aarch64") else "x64"
         names.insert(0, f"stockfish-macos-{arch}")
     for name in names:
-        for base in (BASE_DIR, os.getcwd()):
-            candidate = os.path.join(base, name)
-            if os.path.exists(candidate):
-                return candidate
+        candidate = os.path.join(BASE_DIR, name)
+        if os.path.isfile(candidate):
+            return candidate
     return "stockfish"
 
 
@@ -1731,8 +1470,7 @@ def create_display(fullscreen):
     """Create native-resolution display and map logical UI onto it without bars."""
     if fullscreen:
         try:
-            info = pygame.display.Info()
-            native_w, native_h = int(info.current_w), int(info.current_h)
+            native_w, native_h = pygame.display.get_desktop_sizes()[0]
         except Exception:
             native_w, native_h = 0, 0
         if native_w <= 0 or native_h <= 0:
@@ -1743,12 +1481,14 @@ def create_display(fullscreen):
         size = (native_w, native_h)
         flags = pygame.FULLSCREEN
     else:
-        set_layout(1250, 1.0)
-        size = (1250, 900)
+        w, h = pygame.display.get_desktop_sizes()[0]
+        scale = min(1.0, w / 1250, (h - 90) / 900)
+        set_layout(1250, scale)
+        size = (round(1250 * scale), round(900 * scale))
         flags = 0
 
     raw = None
-    for kwargs in ({"flags": flags, "vsync": 1}, {"flags": flags}, {}):
+    for kwargs in ({"flags": flags}, {}):
         try:
             raw = pygame.display.set_mode(size, **kwargs)
             break
@@ -1756,7 +1496,7 @@ def create_display(fullscreen):
             continue
     if raw is None:
         raw = pygame.display.set_mode(size)
-    pygame.display.set_caption("Шахматы PRO")
+    pygame.display.set_caption("ChessBot PRO")
     return Viewport(raw)
 
 
@@ -1784,8 +1524,6 @@ def get_ui_events():
 
 
 def main():
-    global bot_result, white_bot_result, eval_result, hint_result
-    global review_result, analysis_state
     pygame.mixer.pre_init(44100, -16, 1, 512)
     pygame.init()
     install_scaled_draw()
@@ -1803,23 +1541,76 @@ def main():
     clock = pygame.time.Clock()
     init_audio()
 
-    engine_path = find_engine_path()
-    if not os.path.exists(engine_path):
-        resolved = shutil.which(engine_path)
-        if not resolved:
-            print("Ошибка: Stockfish не найден. Положи stockfish(.exe) рядом с bot.py "
-                  "или добавь его в PATH.")
-            pygame.quit()
-            return
-        engine_path = resolved
+    engine = None
     try:
-        engine = chess.engine.SimpleEngine.popen_uci(engine_path)
-    except Exception as exc:
-        print(f"Ошибка запуска Stockfish ({engine_path}): {exc}")
+        while engine is None:
+            engine_path = find_engine_path()
+            try:
+                if not os.path.isfile(engine_path):
+                    engine_path = shutil.which(engine_path)
+                if not engine_path:
+                    raise FileNotFoundError("Stockfish")
+                engine = chess.engine.SimpleEngine.popen_uci(engine_path, timeout=5)
+            except (OSError, TimeoutError, chess.engine.EngineError, ValueError) as exc:
+                print(f"Ошибка запуска Stockfish ({engine_path}): {exc}")
+                if not engine_error_dialog(screen, clock):
+                    return
+        run_session(screen, clock, engine, is_fullscreen)
+    finally:
+        if engine is not None:
+            analysis_state["cancel"] = True
+            for result in (bot_result, white_bot_result, review_result, hint_result, eval_result):
+                result["gen"] += 1
+            if engine_lock.acquire(timeout=.25):
+                try:
+                    engine.quit()
+                except (OSError, TimeoutError, chess.engine.EngineError):
+                    engine.close()
+                finally:
+                    engine_lock.release()
+            else:
+                engine.close()
+        pygame.mouse.get_pos = orig_mouse_get_pos
         pygame.quit()
-        return
 
+
+def engine_error_dialog(screen, clock):
+    """Keep launch failures visible even when the game has no console."""
+    while True:
+        screen.fill(lobby.BG)
+        draw_fitted_text(screen, "Не удалось запустить Stockfish",
+                         (0, 318, WIDTH, 56), lobby.WHITE, 32)
+        draw_fitted_text(screen, "Проверьте файл движка в папке ChessBot и права на запуск.",
+                         (0, 392, WIDTH, 38), lobby.SUB, 19, bold=False)
+        cancel, retry = lobby.dialog_rects(WIDTH)
+        mouse = pygame.mouse.get_pos()
+        draw_button(screen, cancel, "Закрыть", lobby.CARD, lobby.HOVER, mouse)
+        draw_button(screen, retry, "Повторить", GREEN_BTN, GREEN_BTN_HOVER, mouse)
+        pygame.display.flip()
+        for event in get_ui_events():
+            if event.type == pygame.QUIT:
+                return False
+            if event.type == pygame.KEYDOWN:
+                if event.key == pygame.K_ESCAPE:
+                    return False
+                if event.key == pygame.K_RETURN:
+                    return True
+            if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if retry.collidepoint(event.pos):
+                    return True
+                if cancel.collidepoint(event.pos):
+                    return False
+        clock.tick(30)
+
+
+def apply_theme(settings):
+    global WHITE_SQ, BLACK_SQ
+    WHITE_SQ, BLACK_SQ = BOARD_THEMES[settings.get("board_theme", "jade")][1:]
+
+
+def run_session(screen, clock, engine, is_fullscreen):
     settings = load_settings()
+    apply_theme(settings)
     flip_board = bool(settings.get("flip_board", False))
     adaptive_elo = clamp_elo(settings.get("adaptive_elo", 500))
     opponents = load_opponents()
@@ -1833,6 +1624,16 @@ def main():
     app_state = "MENU"
     selected_opponent = None
     selected_time_idx = 0
+    selected_idx = menu_page = 0
+    player = chess.WHITE
+    rated = True
+    history_floor = 0
+    clock_history = []
+    confirm = None
+    orientation = flip_board
+
+    def choice():
+        return opponents[selected_idx] if selected_idx < len(opponents) else custom_opponent(settings)
 
     board = chess.Board()
     start_fen = board.fen()
@@ -1845,7 +1646,7 @@ def main():
     black_time = 0.0
     paused = False
     last_tick = pygame.time.get_ticks()
-    timeout_winner = None
+    timeout_side = None
     resigned = False
 
     selected_square = None
@@ -1896,13 +1697,6 @@ def main():
     post_game_pgn_result = "*"
     post_game_buttons = []
 
-    laser_start_time = 0
-    laser_pawns = []
-    laser_king_pixel = [0, 0]
-    laser_explosions = []
-    laser_rect = pygame.Rect(0, 0, 0, 0)
-    laser_board = chess.Board()
-
     eval_score = None
     brilliant_square = None
     eval_gen = 0
@@ -1910,6 +1704,7 @@ def main():
     eval_pending = False
     hint_gen = 0
     hint_thread = None
+    last_hint_request = -1
 
     settings_open = False
     settings_panel = None
@@ -1949,7 +1744,7 @@ def main():
         nonlocal analysis_thread
         token = int(analysis_state.get("token", 0)) + 1
         analysis_state.update({
-            "token": token, "running": True, "done": False, "progress": 0,
+            "token": token, "error": False, "running": True, "done": False, "progress": 0,
             "annotations": {}, "blunders": [], "evals": [],
             "accuracy": {"white": None, "black": None}, "cancel": False,
         })
@@ -1967,12 +1762,14 @@ def main():
         gen = review_gen
         review_result.update({"done": False, "score": None, "best_move": None,
                               "index": review_index, "gen": gen})
-        temp = chess.Board(start_fen)
-        for move in board.move_stack[:review_index]:
-            try:
-                temp.push(move)
-            except Exception:
-                break
+        if analysis_state.get("done") and analysis_state.get("best_moves"):
+            review_result.update(done=True, score=analysis_state["evals"][review_index],
+                                 best_move=analysis_state["best_moves"][review_index])
+            return
+        temp = position_at(board, review_index)
+        if temp.is_game_over():
+            review_result.update(done=True, score={True: 10000, False: -10000, None: 0}[temp.outcome().winner])
+            return
         review_thread = threading.Thread(
             target=background_review_analyse,
             args=(temp, engine, review_index, gen,
@@ -1995,13 +1792,16 @@ def main():
         eval_thread.start()
 
     def start_hint_request():
-        nonlocal hint_gen, hint_thread
+        nonlocal hint_gen, hint_thread, last_hint_request
+        if hint_thread and hint_thread.is_alive() and hint_gen == last_hint_request:
+            return
         hint_gen += 1
         gen = hint_gen
         hint_result.update({"gen": gen, "done": False, "move": None, "score": None,
                             "expires": 0, "shown": False})
         hint_thread = threading.Thread(
             target=background_hint, args=(board.copy(), engine, gen), daemon=True)
+        last_hint_request = gen
         hint_thread.start()
 
     def start_bot_turn():
@@ -2012,7 +1812,8 @@ def main():
         bot_result.update({"done": False, "move": None, "score": None})
         thread = threading.Thread(
             target=background_think,
-            args=(board.copy(), engine, selected_opponent, gen, dict(settings)),
+            args=(board.copy(), engine, selected_opponent, gen, dict(settings),
+                  (white_time if board.turn else black_time) if time_limit else None),
             daemon=True,
         )
         thread.start()
@@ -2024,8 +1825,9 @@ def main():
         gen = white_bot_result["gen"]
         white_bot_result.update({"done": False, "move": None})
         thread = threading.Thread(
-            target=background_think_white,
-            args=(board.copy(), engine, gen, dict(settings)),
+            target=background_think,
+            args=(board.copy(), engine, selected_opponent, gen, dict(settings),
+                  (white_time if board.turn else black_time) if time_limit else None, True),
             daemon=True,
         )
         thread.start()
@@ -2033,7 +1835,7 @@ def main():
     def begin_game(opponent, custom_board=None, loaded_start_fen=None, loaded_sans=None):
         nonlocal app_state, board, start_fen, move_sans, selected_opponent
         nonlocal game_state, time_limit, time_inc, white_time, black_time
-        nonlocal paused, timeout_winner, resigned, selected_square, valid_moves
+        nonlocal paused, timeout_side, resigned, selected_square, valid_moves
         nonlocal inspect_square, inspect_moves, dragging, drag_piece, drag_from_sq
         nonlocal drag_pos, drag_start_pos, promotion_pending, promotion_from_sq
         nonlocal promotion_to_sq, autoplay, g_pressed, j_pressed, gj_triggered
@@ -2041,14 +1843,20 @@ def main():
         nonlocal anim_piece, anim_start, anim_end, anim_pos, anim_progress
         nonlocal current_move, current_move_san, current_is_capture
         nonlocal queue_mode, preview_board, move_queue, post_game_result
-        nonlocal post_game_color, post_game_pgn_result, laser_start_time, laser_pawns
-        nonlocal laser_king_pixel, laser_explosions, laser_rect, laser_board
+        nonlocal post_game_color, post_game_pgn_result
         nonlocal eval_score, eval_pending, load_modal, load_text, load_error
         nonlocal settings_open, review_index, review_gen, review_thread
         nonlocal analysis_thread, advice_text, advice_color, eval_gen
         nonlocal toast_text, toast_color, toast_until, brilliant_square
 
-        selected_opponent = opponent
+        nonlocal history_floor, rated, flip_board, confirm, sidebar_collapsed
+        selected_opponent = dict(opponent)
+        rated = custom_board is None
+        flip_board = orientation != (player == chess.BLACK)
+        confirm = None
+        sidebar_collapsed = False
+        set_board_offset(False)
+        clock_history.clear()
         if custom_board is None:
             board = chess.Board()
             start_fen = board.fen()
@@ -2057,6 +1865,7 @@ def main():
             board = custom_board.copy()
             start_fen = loaded_start_fen or board.fen()
             move_sans = list(loaded_sans or [])
+        history_floor = len(board.move_stack)
 
         selected_square = None
         valid_moves = []
@@ -2084,7 +1893,7 @@ def main():
         preview_board = board.copy()
         move_queue = []
         paused = False
-        timeout_winner = None
+        timeout_side = None
         resigned = False
         autoplay = False
         g_pressed = False
@@ -2100,13 +1909,6 @@ def main():
         post_game_result = ""
         post_game_color = (255, 255, 255)
         post_game_pgn_result = "*"
-        laser_start_time = 0
-        laser_pawns = []
-        laser_king_pixel = [0, 0]
-        laser_explosions = []
-        laser_rect = pygame.Rect(0, 0, 0, 0)
-        laser_board = board.copy()
-
         eval_score = None
         brilliant_square = None
         eval_pending = True
@@ -2129,7 +1931,7 @@ def main():
 
         analysis_state["cancel"] = True
         analysis_state["token"] = int(analysis_state.get("token", 0)) + 1
-        analysis_state.update({"running": False, "done": False, "progress": 0,
+        analysis_state.update({"running": False, "error": False, "done": False, "progress": 0,
                                "annotations": {}, "blunders": [], "evals": [],
                                "accuracy": {"white": None, "black": None}})
         analysis_thread = None
@@ -2145,7 +1947,7 @@ def main():
         app_state = "PLAYING"
         if board.is_game_over():
             game_state = "GAME_OVER"
-        elif board.turn == chess.BLACK:
+        elif board.turn != player:
             start_bot_turn()
         else:
             game_state = "PLAYER_TURN"
@@ -2155,33 +1957,27 @@ def main():
         nonlocal inspect_square, inspect_moves, dragging, drag_piece, drag_from_sq
         nonlocal anim_piece, anim_progress, current_move, promotion_pending
         nonlocal brilliant_square
-        nonlocal promotion_from_sq, promotion_to_sq, paused, timeout_winner
+        nonlocal promotion_from_sq, promotion_to_sq, paused, timeout_side
         nonlocal resigned, eval_pending
         if autoplay or queue_mode or promotion_pending:
             return
         if game_state not in ("PLAYER_TURN", "BOT_THINKING"):
             return
-        if not board.move_stack:
+        nonlocal white_time, black_time, eval_score, advice_text
+        count = undo_count(board, player, history_floor)
+        if not count:
+            toast("Нет ходов для отмены")
             return
         bot_result["gen"] += 1
         bot_result.update({"done": False, "move": None, "score": None})
-        removed = False
-        try:
-            if board.turn == chess.BLACK:
-                board.pop()
-                move_sans.pop()
-                removed = True
-            else:
-                while board.move_stack:
-                    board.pop()
-                    move_sans.pop()
-                    removed = True
-                    if board.turn == chess.WHITE:
-                        break
-        except Exception:
-            return
-        if not removed:
-            return
+        for _ in range(count):
+            board.pop()
+            move_sans.pop()
+            white_time, black_time = clock_history.pop()
+        move_queue.clear()
+        saved_arrows.clear()
+        eval_score = None
+        advice_text = "Ваш ход"
         selected_square = None
         valid_moves = []
         inspect_square = None
@@ -2197,25 +1993,38 @@ def main():
         promotion_from_sq = None
         promotion_to_sq = None
         paused = False
-        timeout_winner = None
+        timeout_side = None
         resigned = False
         clear_hint()
         eval_pending = True
         toast("Ход отменён", (200, 200, 220), 2.0)
-        if board.turn == chess.BLACK:
+        if board.turn != player:
             start_bot_turn()
         else:
             game_state = "PLAYER_TURN"
 
+    def persist(changes):
+        nonlocal settings
+        try:
+            settings = save_settings(changes)
+            return True
+        except (OSError, ValueError):
+            settings.update(changes)
+            toast("Не удалось записать settings.json. Изменения действуют до выхода", ANN_BLUNDER, 5)
+            return False
+
     def toggle_flip():
         nonlocal flip_board, settings
         flip_board = not flip_board
-        settings = save_settings({"flip_board": flip_board})
+        nonlocal orientation
+        orientation = flip_board != (player == chess.BLACK)
+        if not persist({"flip_board": orientation}):
+            return
         toast("Доска перевёрнута" if flip_board else "Обычная ориентация доски",
               (200, 220, 255), 1.5)
 
     def copy_current_fen():
-        fen = board.fen()
+        fen = (position_at(board, review_index) if app_state == "REVIEW" else board).fen()
         ok = copy_to_clipboard(fen)
         if ok:
             toast("FEN скопирован в буфер обмена", (160, 220, 255), 2.5)
@@ -2231,7 +2040,7 @@ def main():
         black_name = selected_opponent.get("name", "ChessBot") if selected_opponent else "ChessBot"
         try:
             path = save_pgn_file(start_fen, list(board.move_stack), result,
-                                 "Игрок", black_name)
+                                 *(("Игрок", black_name) if player else (black_name, "Игрок")))
             rel = os.path.relpath(path, BASE_DIR)
             toast(f"PGN сохранён: {rel}", (120, 235, 140), 4.0)
         except Exception as exc:
@@ -2240,27 +2049,29 @@ def main():
     # ---- Frame loop ----
     while True:
         current_ticks = pygame.time.get_ticks()
-        dt = min(0.1, (current_ticks - last_tick) / 1000.0)
+        elapsed_seconds = max(0, current_ticks - last_tick) / 1000.0
+        dt = min(0.1, elapsed_seconds)
         last_tick = current_ticks
 
         if (app_state == "PLAYING" and time_limit > 0 and not paused
                 and game_state not in ("GAME_OVER", "ANIMATING_PLAYER",
                                        "ANIMATING_BOT", "QUEUE_ANIMATING")
-                and not queue_mode):
-            if board.turn == chess.WHITE:
-                white_time -= dt
+                and not confirm):
+            clock_side = player if queue_mode else board.turn
+            if clock_side == chess.WHITE:
+                white_time -= elapsed_seconds
                 if white_time <= 0:
                     white_time = 0
-                    timeout_winner = "BLACK"
+                    timeout_side = chess.WHITE
                     game_state = "GAME_OVER"
                     bot_result["gen"] += 1
                     white_bot_result["gen"] += 1
                     clear_hint()
             else:
-                black_time -= dt
+                black_time -= elapsed_seconds
                 if black_time <= 0:
                     black_time = 0
-                    timeout_winner = "WHITE"
+                    timeout_side = chess.BLACK
                     game_state = "GAME_OVER"
                     bot_result["gen"] += 1
                     white_bot_result["gen"] += 1
@@ -2269,22 +2080,75 @@ def main():
         menu_opp_buttons, menu_time_buttons, menu_action_buttons = [], [], {}
         if app_state == "MENU":
             menu_opp_buttons, menu_time_buttons, menu_action_buttons = draw_menu(
-                screen, opponents, settings, selected_time_idx, pygame.mouse.get_pos())
+                screen, opponents, settings, selected_time_idx, pygame.mouse.get_pos(),
+                selected_idx, player, menu_page)
 
         for event in get_ui_events():
             if event.type == pygame.QUIT:
-                with engine_lock:
-                    try:
-                        engine.quit()
-                    except Exception:
-                        pass
-                pygame.quit()
+                cancel_analysis()
                 sys.exit(0)
+
+            if event.type == pygame.KEYUP and event.key in (pygame.K_g, pygame.K_j):
+                if event.key == pygame.K_g:
+                    g_pressed = False
+                else:
+                    j_pressed = False
+                gj_triggered = False
+                continue
+            if event.type == pygame.WINDOWFOCUSLOST and app_state == "PLAYING":
+                dragging = sidebar_dragging = is_drawing_arrow = False
+                g_pressed = j_pressed = gj_triggered = False
+                if queue_mode:
+                    move_queue.clear()
+                    queue_mode = False
+                    selected_square = None
+                    valid_moves = []
+                continue
 
             if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
                 is_fullscreen = not is_fullscreen
                 screen = create_display(is_fullscreen)
                 set_board_offset(sidebar_collapsed)
+                if settings_open:
+                    settings_panel = SettingsPanel(settings_panel.values(), ((WIDTH - 820) // 2, 30, 820, 840))
+                    settings_panel.initial = dict(settings)
+                continue
+
+            if app_state == "PLAYING" and game_state == "GAME_OVER":
+                continue
+            if app_state == "PLAYING" and confirm:
+                cancel, accept = lobby.dialog_rects(WIDTH)
+                click = event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                if ((event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE)
+                        or (click and cancel.collidepoint(event.pos))):
+                    confirm = None
+                elif click and accept.collidepoint(event.pos):
+                    bot_result["gen"] += 1
+                    white_bot_result["gen"] += 1
+                    clear_hint()
+                    if confirm == "resign":
+                        resigned = True
+                        game_state = "GAME_OVER"
+                    else:
+                        app_state = "MENU"
+                    confirm = None
+                continue
+            if app_state == "PLAYING" and event.type == pygame.KEYDOWN and event.key == pygame.K_ESCAPE and not promotion_pending:
+                if queue_mode:
+                    queue_mode = False
+                    move_queue.clear()
+                    selected_square = None
+                    valid_moves = []
+                else:
+                    dragging = sidebar_dragging = is_drawing_arrow = False
+                    confirm = "menu"
+                continue
+            if app_state == "PLAYING" and paused:
+                if ((event.type == pygame.KEYDOWN and event.key == pygame.K_p)
+                        or (event.type == pygame.MOUSEBUTTONDOWN and event.button == 1
+                            and not sidebar_collapsed and get_play_buttons()["pause"].collidepoint(event.pos))):
+                    paused = False
+                    toast("Партия продолжена")
                 continue
 
             # Settings modal captures all input.
@@ -2294,10 +2158,12 @@ def main():
                     continue
                 action = settings_panel.handle_event(event)
                 if action == "save":
-                    settings = save_settings(settings_panel.values())
-                    flip_board = bool(settings.get("flip_board", False))
+                    saved = persist(settings_panel.changes())
+                    orientation = settings["flip_board"]
+                    apply_theme(settings)
                     settings_open = False
-                    toast("Настройки сохранены", (130, 235, 140), 2.0)
+                    if saved:
+                        toast("Настройки сохранены", (130, 235, 140), 2.0)
                 elif action == "cancel":
                     settings_open = False
                 continue
@@ -2311,7 +2177,7 @@ def main():
                     elif event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
                         try:
                             loaded_board, loaded_fen, loaded_sans = parse_position_input(load_text)
-                            opponent = selected_opponent or opponents[0]
+                            opponent = choice()
                             begin_game(opponent, loaded_board, loaded_fen, loaded_sans)
                             toast(f"Загружена позиция ({'PGN' if loaded_sans else 'FEN'})",
                                   (130, 235, 140), 2.5)
@@ -2323,21 +2189,24 @@ def main():
                     elif event.key == pygame.K_v and (event.mod & CTRL_MODS):
                         paste = get_clipboard_text()
                         if paste:
-                            load_text = (load_text + paste)[:20000]
-                        load_error = ""
+                            if len(load_text) + len(paste) > 20000:
+                                load_error = "Слишком длинная запись. Предел 20 000 символов"
+                            else:
+                                load_text += paste
+                                load_error = ""
                     elif event.unicode and event.unicode.isprintable() and not (
                             event.mod & (CTRL_MODS | pygame.KMOD_ALT)):
                         if len(load_text) < 20000:
                             load_text += event.unicode
                         load_error = ""
                 elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
-                    panel = pygame.Rect((WIDTH - 690) // 2, 230, 690, 340)
+                    panel = pygame.Rect((WIDTH - 690) // 2, 230, 690, 385)
                     load_btn = pygame.Rect(panel.centerx - 150, panel.bottom - 58, 140, 42)
                     cancel_btn = pygame.Rect(panel.centerx + 10, panel.bottom - 58, 140, 42)
                     if load_btn.collidepoint(event.pos):
                         try:
                             loaded_board, loaded_fen, loaded_sans = parse_position_input(load_text)
-                            opponent = selected_opponent or opponents[0]
+                            opponent = choice()
                             begin_game(opponent, loaded_board, loaded_fen, loaded_sans)
                             toast(f"Загружена позиция ({'PGN' if loaded_sans else 'FEN'})",
                                   (130, 235, 140), 2.5)
@@ -2361,10 +2230,14 @@ def main():
                     continue
 
                 if app_state == "MENU":
+                    if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER):
+                        begin_game(choice())
                     continue
 
                 if app_state == "REVIEW":
-                    if event.key == pygame.K_r:
+                    if event.key == pygame.K_f:
+                        toggle_flip()
+                    elif event.key in (pygame.K_r, pygame.K_ESCAPE):
                         app_state = "POST_GAME"
                     elif event.key == pygame.K_LEFT and review_index > 0:
                         review_index -= 1
@@ -2385,7 +2258,10 @@ def main():
                     continue
 
                 if app_state == "POST_GAME":
-                    if event.key == pygame.K_s and (event.mod & CTRL_MODS):
+                    if event.key == pygame.K_ESCAPE:
+                        cancel_analysis()
+                        app_state = "MENU"
+                    elif event.key == pygame.K_s and (event.mod & CTRL_MODS):
                         save_current_pgn(post_game_pgn_result)
                     elif event.key == pygame.K_c and not (event.mod & CTRL_MODS):
                         copy_current_fen()
@@ -2396,10 +2272,14 @@ def main():
                         g_pressed = True
                     elif event.key == pygame.K_j:
                         j_pressed = True
-                    if g_pressed and j_pressed and not gj_triggered:
+                    if g_pressed and j_pressed and not gj_triggered and not (queue_mode or promotion_pending):
                         gj_triggered = True
                         autoplay = not autoplay
                         if autoplay:
+                            rated = False
+                            move_queue.clear()
+                            dragging = False
+                            clear_hint()
                             advice_text = "АВТО-ИГРА ВКЛ (G+J)"
                             advice_color = AUTO_COLOR
                             selected_square = None
@@ -2420,8 +2300,9 @@ def main():
                         if game_state == "PLAYER_TURN" and not autoplay and not queue_mode:
                             start_hint_request()
                             toast("Думаю над подсказкой...", (180, 220, 255), 2.0)
-                    elif event.key == pygame.K_p:
-                        paused = not paused
+                    elif event.key == pygame.K_p and not (queue_mode or promotion_pending):
+                        dragging = sidebar_dragging = is_drawing_arrow = False
+                        paused = True
                         toast("Пауза" if paused else "Таймер продолжает идти",
                               (255, 190, 90), 1.5)
                     elif event.key == pygame.K_f:
@@ -2431,16 +2312,6 @@ def main():
                     elif event.key == pygame.K_s and (event.mod & CTRL_MODS):
                         save_current_pgn()
                     continue
-
-            elif event.type == pygame.KEYUP:
-                if app_state == "PLAYING":
-                    if event.key == pygame.K_g:
-                        g_pressed = False
-                        gj_triggered = False
-                    elif event.key == pygame.K_j:
-                        j_pressed = False
-                        gj_triggered = False
-                continue
 
             elif event.type == pygame.MOUSEBUTTONDOWN:
                 if (event.button == 1 and app_state in ("PLAYING", "REVIEW", "POST_GAME")
@@ -2465,7 +2336,7 @@ def main():
                         if handled:
                             continue
                         if menu_action_buttons.get("settings", pygame.Rect(0, 0, 0, 0)).collidepoint(event.pos):
-                            settings_panel = SettingsPanel(settings, pygame.Rect((WIDTH - 630) // 2, 30, 630, 840))
+                            settings_panel = SettingsPanel(settings, pygame.Rect((WIDTH - 820) // 2, 30, 820, 840))
                             settings_open = True
                             continue
                         if menu_action_buttons.get("load", pygame.Rect(0, 0, 0, 0)).collidepoint(event.pos):
@@ -2473,9 +2344,18 @@ def main():
                             load_text = ""
                             load_error = ""
                             continue
-                        for rect, opp in menu_opp_buttons:
+                        action = next((name for name, rect in menu_action_buttons.items()
+                                       if rect.collidepoint(event.pos)), None)
+                        if action == "start":
+                            begin_game(choice())
+                        elif action in ("white", "black"):
+                            player = action == "white"
+                        elif action in ("next", "prev"):
+                            pages = math.ceil(len(opponents) / lobby.PAGE)
+                            menu_page = (menu_page + (1 if action == "next" else -1)) % pages
+                        for i, (rect, opp) in enumerate(menu_opp_buttons):
                             if rect.collidepoint(event.pos):
-                                begin_game(opp)
+                                selected_idx = len(opponents) if opp.get("is_custom") else menu_page * lobby.PAGE + i
                                 break
                     continue
 
@@ -2492,12 +2372,16 @@ def main():
                                 if analysis_state.get("running"):
                                     toast("Анализ ещё идёт...", (255, 190, 90), 2.0)
                                 else:
+                                    if not analysis_state.get("done"):
+                                        begin_analysis()
                                     app_state = "REVIEW"
                                     if analysis_state.get("blunders"):
                                         review_index = analysis_state["blunders"][0] + 1
                                     else:
                                         review_index = len(board.move_stack)
                                     request_review()
+                            elif action == "rematch":
+                                begin_game(choice())
                             elif action == "save_pgn":
                                 save_current_pgn(post_game_pgn_result)
                             elif action == "copy_fen":
@@ -2532,7 +2416,9 @@ def main():
                             continue
                         if buttons["next_mistake"].collidepoint(event.pos):
                             blunders = analysis_state.get("blunders", [])
-                            if analysis_state.get("running") and not blunders:
+                            if not analysis_state.get("running") and not analysis_state.get("done"):
+                                begin_analysis()
+                            elif analysis_state.get("running") and not blunders:
                                 toast("Анализ ещё идёт...", (255, 190, 90), 2.0)
                             elif blunders:
                                 targets = [b + 1 for b in blunders if b + 1 > review_index]
@@ -2541,25 +2427,23 @@ def main():
                             else:
                                 toast("Ошибок не найдено", (130, 235, 140), 2.0)
                             continue
+                        graph = pygame.Rect(SIDEBAR_X + SIDEBAR_OX + 25, 458,
+                                            sidebar_content_width() - 25, 86)
+                        if analysis_state.get("done") and graph.collidepoint(event.pos):
+                            ratio = (event.pos[0] - graph.left - 6) / (graph.width - 12)
+                            review_index = round(max(0, min(1, ratio)) * len(board.move_stack))
+                            request_review()
+                            continue
                         # Click on a move row.
                         if event.pos[0] >= SIDEBAR_X and REVIEW_MOVES_Y <= event.pos[1] < REVIEW_MOVES_Y + REVIEW_VISIBLE * REVIEW_ROW_H:
                             total = len(move_sans)
-                            total_pairs = (total + 1) // 2
-                            current_pair = (review_index - 1) // 2 if review_index > 0 else -1
-                            if total_pairs <= REVIEW_VISIBLE:
-                                start_pair = 0
-                            else:
-                                start_pair = max(0, min(total_pairs - REVIEW_VISIBLE,
-                                                        current_pair - REVIEW_VISIBLE // 2))
+                            rows = list(move_rows(total, board.ply() - total, review_index, REVIEW_VISIBLE))
                             row = (event.pos[1] - REVIEW_MOVES_Y) // REVIEW_ROW_H
-                            pair = start_pair + row
-                            if 0 <= pair < total_pairs:
-                                cw = sidebar_content_width()
-                                split_x = SIDEBAR_X + SIDEBAR_OX + 56 + (cw - 56) // 2 - 8
-                                idx = pair * 2 if event.pos[0] < split_x else pair * 2 + 1
-                                if idx >= total:
-                                    idx = pair * 2
-                                if idx < total:
+                            if row < len(rows):
+                                _, white, black = rows[row]
+                                split_x = SIDEBAR_X + SIDEBAR_OX + 56 + (sidebar_content_width() - 56) // 2
+                                idx = white if event.pos[0] < split_x else black
+                                if 0 <= idx < total:
                                     review_index = idx + 1
                                     request_review()
                     continue
@@ -2592,8 +2476,12 @@ def main():
 
                     # Sidebar buttons.
                     if event.button == 1 and x >= SIDEBAR_X and not sidebar_collapsed:
+                        if queue_mode:
+                            continue
                         buttons = get_play_buttons()
-                        if buttons["undo"].collidepoint(event.pos):
+                        if buttons["menu"].collidepoint(event.pos):
+                            confirm = "menu"
+                        elif buttons["undo"].collidepoint(event.pos):
                             undo_move()
                         elif buttons["hint"].collidepoint(event.pos):
                             if game_state == "PLAYER_TURN" and not autoplay and not queue_mode:
@@ -2612,26 +2500,19 @@ def main():
                         elif buttons["resign"].collidepoint(event.pos):
                             if (not board.is_game_over() and not autoplay and not queue_mode
                                     and game_state not in ("GAME_OVER",)):
-                                resigned = True
-                                bot_result["gen"] += 1
-                                white_bot_result["gen"] += 1
-                                clear_hint()
-                                game_state = "GAME_OVER"
+                                confirm = "resign"
                         continue
 
-                    # Middle mouse: queue mode.
-                    if event.button == 2 and game_state in ("PLAYER_TURN", "BOT_THINKING") and not autoplay and not promotion_pending:
+                    # Build a conditional line. The opponent still chooses every reply.
+                    if event.button == 2 and game_state in ("PLAYER_TURN", "BOT_THINKING") and not autoplay:
                         queue_mode = True
                         preview_board = board.copy()
                         move_queue = []
+                        dragging = False
                         selected_square = None
                         valid_moves = []
-                        inspect_square = None
                         inspect_moves = []
-                        if game_state == "BOT_THINKING":
-                            bot_result["gen"] += 1
-                            bot_result.update({"done": False, "move": None, "score": None})
-                            game_state = "PLAYER_TURN"
+                        clear_hint()
                         continue
 
                     if event.button == 3 and not queue_mode:
@@ -2647,6 +2528,8 @@ def main():
 
                             if queue_mode:
                                 current_b = preview_board
+                                if current_b.is_game_over():
+                                    continue
                                 if selected_square is None:
                                     if (current_b.piece_at(square)
                                             and current_b.piece_at(square).color == current_b.turn):
@@ -2658,7 +2541,7 @@ def main():
                                         move = possible[0]
                                         pc = current_b.piece_at(move.from_square)
                                         if (pc and pc.piece_type == chess.PAWN
-                                                and chess.square_rank(square) == 7):
+                                                and move.promotion):
                                             move = next((m for m in possible
                                                          if m.promotion == chess.QUEEN), move)
                                         try:
@@ -2684,7 +2567,7 @@ def main():
                                 inspect_moves = []
                                 if selected_square is None:
                                     piece = board.piece_at(square)
-                                    if piece and piece.color == chess.WHITE:
+                                    if piece and piece.color == player:
                                         selected_square = square
                                         valid_moves = get_moves_for_square(board, square)
                                         dragging = True
@@ -2692,7 +2575,7 @@ def main():
                                         drag_from_sq = square
                                         drag_pos = (x, y)
                                         drag_start_pos = (x, y)
-                                    elif piece and piece.color == chess.BLACK:
+                                    elif piece and piece.color != player:
                                         inspect_square = square
                                         inspect_moves = get_moves_for_square(board, square, True)
                                 else:
@@ -2700,7 +2583,7 @@ def main():
                                     if possible:
                                         move = possible[0]
                                         if (board.piece_at(move.from_square).piece_type == chess.PAWN
-                                                and chess.square_rank(square) == 7):
+                                                and move.promotion):
                                             promotion_pending = True
                                             promotion_from_sq = move.from_square
                                             promotion_to_sq = square
@@ -2718,7 +2601,7 @@ def main():
                                             dragging = False
                                     else:
                                         piece = board.piece_at(square)
-                                        if piece and piece.color == chess.WHITE:
+                                        if piece and piece.color == player:
                                             selected_square = square
                                             valid_moves = get_moves_for_square(board, square)
                                             dragging = True
@@ -2726,7 +2609,7 @@ def main():
                                             drag_from_sq = square
                                             drag_pos = (x, y)
                                             drag_start_pos = (x, y)
-                                        elif piece and piece.color == chess.BLACK:
+                                        elif piece and piece.color != player:
                                             selected_square = None
                                             valid_moves = []
                                             inspect_square = square
@@ -2744,7 +2627,9 @@ def main():
                 if app_state == "PLAYING":
                     if event.button == 2 and queue_mode:
                         queue_mode = False
-                        if move_queue:
+                        selected_square = None
+                        valid_moves = []
+                        if move_queue and board.turn == player:
                             first = move_queue.pop(0)
                             if first in board.legal_moves:
                                 clear_hint()
@@ -2770,7 +2655,7 @@ def main():
                         arrow_start_sq = None
                         arrow_end_sq = None
 
-                    elif event.button == 1 and dragging:
+                    elif event.button == 1 and dragging and not paused and not confirm and game_state == "PLAYER_TURN":
                         dragging = False
                         dx = event.pos[0] - drag_start_pos[0]
                         dy = event.pos[1] - drag_start_pos[1]
@@ -2786,7 +2671,7 @@ def main():
                                 if move:
                                     pc = board.piece_at(drag_from_sq) if drag_from_sq is not None else None
                                     if (pc and pc.piece_type == chess.PAWN
-                                            and chess.square_rank(target_square) == 7):
+                                            and move.promotion):
                                         promotion_pending = True
                                         promotion_from_sq = drag_from_sq
                                         promotion_to_sq = target_square
@@ -2817,16 +2702,12 @@ def main():
                 if app_state == "PLAYING":
                     if is_drawing_arrow:
                         x, y = event.pos
-                        col = max(0, min(7, (x - BOARD_X) // SQ_SIZE))
-                        row = max(0, min(7, y // SQ_SIZE))
-                        f = 7 - col if flip_board else col
-                        r = row if flip_board else 7 - row
-                        arrow_end_sq = chess.square(f, r)
+                        arrow_end_sq = xy_sq(x, y, flip_board)
                     if dragging:
                         drag_pos = event.pos
 
         # ---- State logic ----
-        if app_state == "PLAYING":
+        if app_state == "PLAYING" and (game_state == "GAME_OVER" or not (paused or confirm or queue_mode)):
             if (autoplay and game_state == "PLAYER_TURN" and not board.is_game_over()
                     and not promotion_pending and not queue_mode):
                 start_white_bot_turn()
@@ -2855,6 +2736,7 @@ def main():
                     if bot_result.get("score") is not None:
                         score = bot_result["score"]
                         eval_score = score
+                        score = score if player else -score
                         if score < -150:
                             advice_text, advice_color = "Плохая позиция. Защищайтесь!", (255, 100, 100)
                         elif score > 150:
@@ -2879,7 +2761,9 @@ def main():
                         game_state = "GAME_OVER"
 
             elif game_state in ("ANIMATING_PLAYER", "ANIMATING_BOT", "QUEUE_ANIMATING"):
-                anim_progress = min(1.0, anim_progress + dt / 0.25)
+                anim_start = sq_xy(current_move.from_square, flip_board)
+                anim_end = sq_xy(current_move.to_square, flip_board)
+                anim_progress = min(1.0, anim_progress + dt / 0.19)
                 anim_pos = (
                     anim_start[0] + (anim_end[0] - anim_start[0]) * anim_progress,
                     anim_start[1] + (anim_end[1] - anim_start[1]) * anim_progress,
@@ -2888,19 +2772,19 @@ def main():
                     mover_color = board.turn
                     move_to_push = current_move
                     capture = current_is_capture
-                    pre_board = board.copy()
+                    pre_board = board
                     was_brilliant = False
-                    if (mover_color == chess.WHITE and game_state == "ANIMATING_PLAYER"
+                    if (mover_color == player and game_state == "ANIMATING_PLAYER"
                             and not autoplay and not queue_mode
-                            and (eval_score is None or eval_score >= -100)
+                            and (eval_score is None or (eval_score if player else -eval_score) >= -100)
                             and is_brilliant_move(pre_board, move_to_push)):
                         was_brilliant = True
-                    try:
-                        board.push(move_to_push)
-                        move_sans.append(current_move_san)
-                    except Exception:
-                        move_queue = []
-                        move_sans.append("?")
+                    clock_history.append((white_time, black_time))
+                    board.push(move_to_push)
+                    move_sans.append(current_move_san)
+                    eval_score = None
+                    eval_gen += 1
+                    eval_result.update(gen=eval_gen, done=False, score=None)
                     brilliant_square = move_to_push.to_square if was_brilliant else None
                     if was_brilliant:
                         toast("Блестящий ход!!", ANN_BRILLIANT, 2.5)
@@ -2921,92 +2805,44 @@ def main():
                     else:
                         play_sound("move", settings)
 
-                    if game_state == "QUEUE_ANIMATING":
+                    if board.is_game_over():
+                        game_state = "GAME_OVER"
+                    elif board.turn != player:
+                        start_bot_turn()
+                    else:
+                        game_state = "PLAYER_TURN"
+                        eval_pending = True
                         if move_queue:
-                            nxt = move_queue.pop(0)
-                            if nxt in board.legal_moves:
-                                anim_piece, anim_start, anim_end, current_move_san, current_is_capture = setup_animation(
-                                    board, nxt, flip_board)
-                                current_move = nxt
-                                anim_pos = anim_start
-                                anim_progress = 0.0
-                            else:
-                                move_queue = []
-                                anim_progress = 1.0
-                        if current_move is None:
-                            if board.is_game_over():
-                                game_state = "GAME_OVER"
-                            elif board.turn == chess.BLACK:
-                                start_bot_turn()
-                            else:
-                                game_state = "PLAYER_TURN"
-                                eval_pending = True
-                    elif game_state == "ANIMATING_PLAYER":
-                        if board.is_game_over():
-                            game_state = "GAME_OVER"
-                        elif (not autoplay and random.random() < 0.01):
-                            app_state = "LASER_EASTER_EGG"
-                            laser_start_time = pygame.time.get_ticks()
-                            laser_board = board.copy()
-                            laser_pawns = [sq for sq in chess.SQUARES
-                                           if laser_board.piece_at(sq)
-                                           and laser_board.piece_at(sq).symbol() == "p"]
-                            king_sq = laser_board.king(chess.BLACK)
-                            if king_sq is not None:
-                                kx, ky = sq_xy(king_sq, flip_board)
-                                laser_king_pixel = [kx, ky]
-                            else:
-                                laser_king_pixel = [BOARD_X + BOARD_SIZE // 2, BOARD_SIZE // 2]
-                            laser_explosions = []
-                            laser_rect = pygame.Rect(100, 100, BOARD_SIZE - 200, BOARD_SIZE - 200)
-                        else:
-                            start_bot_turn()
-                    else:  # ANIMATING_BOT
-                        if board.is_game_over():
-                            game_state = "GAME_OVER"
-                        else:
-                            game_state = "PLAYER_TURN"
-                            eval_pending = True
-                            clear_hint()
+                            # Opponent moves in a planned line are predictions only.
+                            if move_queue.pop(0) != move_to_push:
+                                move_queue.clear()
+                                toast("Соперник ответил иначе. Очередь сброшена")
+                            elif move_queue:
+                                nxt = move_queue.pop(0)
+                                if nxt in board.legal_moves:
+                                    anim_piece, anim_start, anim_end, current_move_san, current_is_capture = setup_animation(
+                                        board, nxt, flip_board)
+                                    current_move = nxt
+                                    anim_pos = anim_start
+                                    anim_progress = 0.0
+                                    game_state = "QUEUE_ANIMATING"
+                                else:
+                                    move_queue.clear()
 
             elif game_state == "GAME_OVER":
                 app_state = "POST_GAME"
-                if timeout_winner == "BLACK":
-                    post_game_result = "Вы проиграли по времени!"
-                    post_game_color = (255, 100, 100)
-                    post_game_pgn_result = "0-1"
-                elif timeout_winner == "WHITE":
-                    post_game_result = "Вы победили по времени!"
-                    post_game_color = (100, 255, 100)
-                    post_game_pgn_result = "1-0"
-                elif resigned:
-                    post_game_result = "Вы сдались!"
-                    post_game_color = (255, 100, 100)
-                    post_game_pgn_result = "0-1"
-                elif board.is_checkmate():
-                    if board.turn == chess.WHITE:
-                        post_game_result = "Вы проиграли!"
-                        post_game_color = (255, 100, 100)
-                        post_game_pgn_result = "0-1"
-                    else:
-                        post_game_result = "Вы победили!"
-                        post_game_color = (100, 255, 100)
-                        post_game_pgn_result = "1-0"
-                else:
-                    post_game_result = "Ничья!"
-                    post_game_color = (255, 255, 255)
-                    post_game_pgn_result = "1/2-1/2"
-
-                if selected_opponent and selected_opponent.get("is_adaptive"):
-                    if post_game_pgn_result == "1-0":
-                        adaptive_elo += 50
-                    elif post_game_pgn_result == "0-1":
-                        adaptive_elo -= 50
-                    adaptive_elo = clamp_elo(adaptive_elo)
-                    selected_opponent.update(adaptive_stats(adaptive_elo))
-                    selected_opponent["elo"] = adaptive_elo
-                    selected_opponent["name"] = f"Адаптивный ({adaptive_elo} ELO)"
-                    settings = save_settings({"adaptive_elo": adaptive_elo})
+                toast_until = 0
+                post_game_result, post_game_pgn_result = game_result(board, player, timeout_side, resigned)
+                won = post_game_pgn_result == ("1-0" if player else "0-1")
+                draw = post_game_pgn_result == "1/2-1/2"
+                post_game_color = TEXT_COLOR if draw else (lobby.MINT if won else ANN_BLUNDER)
+                if selected_opponent.get("is_adaptive") and rated and not draw:
+                    adaptive_elo = clamp_elo(adaptive_elo + (50 if won else -50))
+                    for opp in opponents:
+                        if opp.get("is_adaptive"):
+                            opp.update(adaptive_stats(adaptive_elo))
+                            opp.update(elo=adaptive_elo, name=f"Адаптивный ({adaptive_elo} ELO)")
+                    persist({"adaptive_elo": adaptive_elo})
 
                 clear_hint()
                 eval_pending = False
@@ -3018,7 +2854,7 @@ def main():
                 analysis_state.update({"done": False, "progress": 0,
                                        "annotations": {}, "blunders": [], "evals": [],
                                        "accuracy": {"white": None, "black": None}})
-                if not autoplay and not resigned and len(board.move_stack) > 4:
+                if not autoplay and board.move_stack:
                     begin_analysis()
 
             elif game_state == "PLAYER_TURN":
@@ -3044,22 +2880,6 @@ def main():
                                 pass
                             if hint_result.get("score") is not None:
                                 eval_score = hint_result["score"]
-
-        elif app_state == "LASER_EASTER_EGG":
-            elapsed = (pygame.time.get_ticks() - laser_start_time) / 1000.0
-            for i, sq in enumerate(laser_pawns):
-                if elapsed > 0.2 + i * 0.1 and laser_board.piece_at(sq):
-                    laser_board.remove_piece_at(sq)
-            if elapsed >= 8.0:
-                app_state = "POST_GAME"
-                post_game_result = "ЛАЗЕРНАЯ ПОБЕДА!"
-                post_game_color = (255, 80, 80)
-                post_game_pgn_result = "1-0"
-                cancel_analysis()
-                analysis_state.update({"done": False, "progress": 0, "annotations": {},
-                                       "blunders": [], "evals": [],
-                                       "accuracy": {"white": None, "black": None}})
-                clear_hint()
 
         elif app_state == "REVIEW":
             if (review_result.get("gen") != review_gen
@@ -3102,8 +2922,8 @@ def main():
                 screen, current_board, flip_board, selected_square, valid_moves,
                 inspect_moves, anim_piece, anim_pos, drag_piece,
                 drag_pos if dragging else None, drag_from_sq, last_move,
-                white_time if time_limit > 0 else None,
-                black_time if time_limit > 0 else None,
+                white_time if time_limit and sidebar_collapsed else None,
+                black_time if time_limit and sidebar_collapsed else None,
                 brilliant_square=brilliant_square if not queue_mode else None,
             )
             for start_sq, end_sq in saved_arrows:
@@ -3121,7 +2941,7 @@ def main():
                 draw_arrow(screen, sq_xy(hm.from_square, flip_board),
                            sq_xy(hm.to_square, flip_board), (120, 255, 140, 220))
             if promotion_pending:
-                draw_promotion_menu(screen)
+                draw_promotion_menu(screen, player)
 
             if queue_mode:
                 msg, msg_col = "РЕЖИМ ОЧЕРЕДИ: отпустите колесико для запуска", (120, 255, 150)
@@ -3131,15 +2951,10 @@ def main():
                 msg, msg_col = advice_text, advice_color
             if not sidebar_collapsed:
                 draw_play_sidebar(screen, selected_opponent, move_sans, eval_score,
-                                  game_state, paused, autoplay, mouse_pos, msg, msg_col)
+                                  game_state, paused, autoplay, mouse_pos, msg, msg_col,
+                                  player, (white_time, black_time) if time_limit else None,
+                                  board.turn, board.ply() - len(move_sans))
             draw_panel_toggle(screen, sidebar_collapsed, mouse_pos)
-
-        elif app_state == "LASER_EASTER_EGG":
-            screen.fill(BG_COLOR)
-            elapsed = (pygame.time.get_ticks() - laser_start_time) / 1000.0
-            draw_laser_sequence(screen, laser_board, elapsed, laser_pawns,
-                                laser_king_pixel, laser_explosions, laser_rect,
-                                flip_board)
 
         elif app_state == "POST_GAME":
             msg = active_msg or "Ctrl+S — сохранить PGN · C — копировать FEN"
@@ -3164,10 +2979,11 @@ def main():
                 by = 400
                 specs = [
                     ("review", "Разбор партии", GREEN_BTN, GREEN_BTN_HOVER),
-                    ("mistakes", "Посмотреть в чем ошибки", RED_BTN, RED_BTN_HOVER),
-                    ("save_pgn", "Сохранить PGN", BLUE_BTN, BLUE_BTN_HOVER),
-                    ("copy_fen", "Копировать FEN", (75, 75, 88), BTN_HOVER),
-                    ("menu", "В главное меню", (70, 125, 85), (90, 160, 105)),
+                    ("mistakes", "Перейти к ошибкам", lobby.CARD, lobby.HOVER),
+                    ("save_pgn", "Сохранить PGN", lobby.CARD, lobby.HOVER),
+                    ("copy_fen", "Копировать FEN", lobby.CARD, lobby.HOVER),
+                    ("rematch", "Сыграть ещё раз", lobby.CARD, lobby.HOVER),
+                    ("menu", "В главное меню", lobby.CARD, lobby.HOVER),
                 ]
                 for action, label, base, hover in specs:
                     rect = pygame.Rect(bx, by, btn_w, btn_h)
@@ -3191,12 +3007,7 @@ def main():
             screen.fill(BG_COLOR)
             cache_key = (id(board), start_fen, review_index)
             if review_cache["key"] != cache_key:
-                cached_board = chess.Board(start_fen)
-                for move in board.move_stack[:review_index]:
-                    try:
-                        cached_board.push(move)
-                    except Exception:
-                        break
+                cached_board = position_at(board, review_index)
                 review_cache["key"] = cache_key
                 review_cache["board"] = cached_board
             review_board = review_cache["board"]
@@ -3208,7 +3019,7 @@ def main():
                 bm = review_result["best_move"]
                 draw_arrow(screen, sq_xy(bm.from_square, flip_board),
                            sq_xy(bm.to_square, flip_board), (255, 235, 70, 210))
-            msg = active_msg or "←/→ — листать · клик по ходу · R — назад"
+            msg = active_msg or "Клик по графику — перейти к позиции"
             msg_col = toast_color if active_msg else (165, 165, 175)
             if not sidebar_collapsed:
                 draw_review_sidebar(
@@ -3218,13 +3029,18 @@ def main():
                 )
             draw_panel_toggle(screen, sidebar_collapsed, mouse_pos)
 
+        if app_state == "PLAYING" and confirm:
+            overlay = make_layer(WIDTH, HEIGHT)
+            overlay.fill((4, 9, 14, 175))
+            screen.blit(overlay, (0, 0))
+            lobby.draw_confirmation(screen, confirm, mouse_pos)
+        elif app_state == "PLAYING" and paused:
+            draw_toast(screen, "Пауза  ·  P для продолжения", lobby.MINT, BOARD_X + BOARD_SIZE // 2, 410)
+        elif active_msg and (app_state == "MENU" or sidebar_collapsed):
+            draw_toast(screen, active_msg, toast_color, WIDTH // 2, 784)
         pygame.display.flip()
-        clock.tick(FPS)
+        clock.tick(30 if app_state in ("MENU", "POST_GAME") else FPS)
 
 
 if __name__ == "__main__":
     main()
-
-
-
-

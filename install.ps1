@@ -20,7 +20,14 @@ try {
     $src = Get-ChildItem (Join-Path $tmp 'extract') -Directory | Select-Object -First 1
 
     New-Item -ItemType Directory -Path $installDir -Force | Out-Null
-    Copy-Item (Join-Path $src.FullName '*') $installDir -Recurse -Force
+    if (-not $src -or -not (Test-Path (Join-Path $src.FullName 'ChessBot.exe') -PathType Leaf)) {
+        throw 'ChessBot.exe is missing from the release archive.'
+    }
+    foreach ($item in Get-ChildItem -LiteralPath $src.FullName -Force) {
+        if ($item.Name -in @('settings.json', 'opponents.json', 'games') -and
+            (Test-Path -LiteralPath (Join-Path $installDir $item.Name))) { continue }
+        Copy-Item -LiteralPath $item.FullName -Destination $installDir -Recurse -Force
+    }
 
     $exe = Join-Path $installDir 'ChessBot.exe'
     $ws = New-Object -ComObject WScript.Shell

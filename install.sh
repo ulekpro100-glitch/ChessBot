@@ -53,7 +53,17 @@ else
 fi
 
 mkdir -p "$INSTALL_DIR"
-cp -R "$TMP/extract/$ROOT/." "$INSTALL_DIR/"
+# Keep saved games and user configuration on update.
+shopt -s dotglob nullglob
+for item in "$TMP/extract/$ROOT/"*; do
+    name="$(basename "$item")"
+    case "$name" in
+        settings.json|opponents.json|games)
+            if [ -e "$INSTALL_DIR/$name" ]; then continue; fi ;;
+    esac
+    cp -R "$item" "$INSTALL_DIR/"
+done
+shopt -u dotglob nullglob
 chmod +x "$INSTALL_DIR/start_game.sh" "$INSTALL_DIR/stockfish" 2>/dev/null || true
 
 echo "Installing dependencies..."

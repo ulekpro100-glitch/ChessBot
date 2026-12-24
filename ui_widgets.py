@@ -2,8 +2,8 @@
 import pygame
 
 _FONT_CACHE = {}
-_DEFAULT_FONT = "Arial"
-_PIECE_FONT = "Segoe UI Symbol"
+_DEFAULT_FONT = "segoeui,dejavusans,arial"
+_PIECE_FONT = "segoeuisymbol,dejavusans,applesymbols"
 FONT_SCALE = 1.0
 
 
@@ -26,7 +26,10 @@ class ScaledText:
         return (self._w, self._h)
 
     def get_rect(self, **kwargs):
-        return pygame.Rect(0, 0, self._w, self._h)
+        rect = pygame.Rect(0, 0, self._w, self._h)
+        for key, value in kwargs.items():
+            setattr(rect, key, value)
+        return rect
 
 
 class ScaledFont:
@@ -93,7 +96,7 @@ def draw_fitted_text(surface, text, rect, color, max_size=20, min_size=10,
     pad = 8
     font = fit_text(text, max(1, rect.width - 2 * pad), max_size, min_size, bold, name)
     if font.size(text)[0] > rect.width - 2 * pad:
-        short = text
+        short = text[:max(1, rect.width)]
         while len(short) > 1 and font.size(short + "…")[0] > rect.width - 2 * pad:
             short = short[:-1]
         text = short + "…"
@@ -117,9 +120,9 @@ def draw_button(surface, rect, text, base_color, hover_color, mouse_pos,
     color = hover_color if hovered else base_color
     pygame.draw.rect(surface, color, rect, border_radius=10)
     if selected:
-        pygame.draw.rect(surface, (255, 255, 255), rect, 2, border_radius=10)
+        pygame.draw.rect(surface, (104, 232, 192), rect, 2, border_radius=10)
     else:
-        pygame.draw.rect(surface, (20, 20, 20), rect, 1, border_radius=10)
+        pygame.draw.rect(surface, (56, 76, 91), rect, 1, border_radius=10)
     draw_fitted_text(surface, text, rect, text_color, max_size=max_size,
                      min_size=min_size, bold=True)
 
@@ -172,7 +175,7 @@ class Slider:
 
     def value_str(self):
         if self.fmt:
-            return self.fmt.format(self.val)
+            return self.fmt.format(self.val if self.is_float else int(self.val))
         if self.is_float:
             return f"{self.val:.2f}" if self.max_val <= 2 else f"{self.val:.1f}"
         return f"{int(round(self.val))}"
@@ -180,13 +183,13 @@ class Slider:
     def draw(self, surface, font_label, font_value):
         text = font_label.render(self.label, True, (220, 220, 220))
         surface.blit(text, (self.label_rect.x, self.label_rect.y + 2))
-        val = font_value.render(self.value_str(), True, (160, 220, 255))
+        val = font_value.render(self.value_str(), True, (104, 232, 192))
         surface.blit(val, (self.label_rect.right - val.get_width(), self.label_rect.y + 1))
 
         pygame.draw.rect(surface, (70, 70, 75), self.rect, border_radius=5)
         fill = pygame.Rect(self.rect.x, self.rect.y, int(self.handle_x - self.rect.x), self.rect.height)
         if fill.width > 0:
-            pygame.draw.rect(surface, (80, 150, 220), fill, border_radius=5)
+            pygame.draw.rect(surface, (72, 196, 167), fill, border_radius=5)
         color = (255, 255, 255) if self.dragging else (210, 210, 210)
         pygame.draw.circle(surface, color, (int(self.handle_x), int(self.handle_y)), self.handle_radius)
         pygame.draw.circle(surface, (20, 20, 20), (int(self.handle_x), int(self.handle_y)), self.handle_radius, 2)

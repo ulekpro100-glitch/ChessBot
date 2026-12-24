@@ -3,20 +3,26 @@ import pygame
 
 from ui_widgets import Slider, draw_button, get_font
 
+BOARD_THEMES = {
+    "jade": ("Нефрит", (230, 233, 213), (101, 146, 137)),
+    "oak": ("Орех", (245, 224, 192), (179, 129, 94)),
+    "ocean": ("Океан", (218, 232, 241), (112, 145, 180)),
+}
+
 SLIDER_SPECS = {
-    "bot_draw_score": ("Bot: избегать ничьих", 0, 100, False, None),
-    "white_bot_draw_score": ("Авто-бот: избегать ничьих", 0, 100, False, None),
-    "white_bot_time": ("Авто-бот: время (с)", 0.5, 10.0, True, "{:.1f} с"),
-    "analysis_time": ("Анализ: время/ход (с)", 0.05, 1.0, True, "{:.2f} с"),
+    "bot_draw_score": ("Избегать ничьих", 0, 100, False, None),
+    "white_bot_draw_score": ("Автоигра · ничьи", 0, 100, False, None),
+    "white_bot_time": ("Автоигра · время на ход", 0.5, 10.0, True, "{:.1f} с"),
+    "analysis_time": ("Разбор · время на ход", 0.05, 1.0, True, "{:.2f} с"),
     "custom_blunder": ("Свой бот: зевки (%)", 0, 60, False, "{} %"),
-    "custom_skill": ("Свой бот: Skill", 0, 20, False, None),
+    "custom_skill": ("Свой бот · сила", 0, 20, False, None),
     "custom_depth": ("Свой бот: глубина", 1, 20, False, None),
     "custom_time": ("Свой бот: время (с)", 0.1, 5.0, True, "{:.1f} с"),
 }
 
 LEFT_KEYS = ["bot_draw_score", "white_bot_draw_score", "white_bot_time",
-             "analysis_time", "custom_blunder"]
-RIGHT_KEYS = ["custom_skill", "custom_depth", "custom_time"]
+             "analysis_time"]
+RIGHT_KEYS = ["custom_skill", "custom_depth", "custom_time", "custom_blunder"]
 
 TOGGLE_SPECS = [
     ("sound_enabled", "Звук"),
@@ -29,6 +35,7 @@ class SettingsPanel:
     def __init__(self, settings, rect):
         self.rect = pygame.Rect(rect)
         self.settings = dict(settings)
+        self.initial = dict(settings)
         self.sliders = {}
         self.toggles = []
 
@@ -38,20 +45,24 @@ class SettingsPanel:
         col_w = (inner_w - gap) // 2
         right_x = inner_x + col_w + gap
 
-        base_y = self.rect.y + 105
-        row_step = 103
+        base_y = self.rect.y + 132
+        row_step = 93
         for i, key in enumerate(LEFT_KEYS):
             self.sliders[key] = self._make_slider(key, inner_x, base_y + i * row_step, col_w)
         for i, key in enumerate(RIGHT_KEYS):
             self.sliders[key] = self._make_slider(key, right_x, base_y + i * row_step, col_w)
 
-        toggle_y = self.rect.bottom - 172
+        toggle_y = self.rect.bottom - 211
         toggle_h = 46
         toggle_gap = 12
         toggle_w = (inner_w - toggle_gap * (len(TOGGLE_SPECS) - 1)) // len(TOGGLE_SPECS)
         for i, (key, label) in enumerate(TOGGLE_SPECS):
             r = pygame.Rect(inner_x + i * (toggle_w + toggle_gap), toggle_y, toggle_w, toggle_h)
             self.toggles.append({"key": key, "label": label, "rect": r})
+
+        self.themes = {key: pygame.Rect(item["rect"].x, self.rect.bottom - 318,
+                                        toggle_w, 60)
+                       for key, item in zip(BOARD_THEMES, self.toggles)}
 
         btn_w = 190
         btn_h = 54
@@ -80,8 +91,15 @@ class SettingsPanel:
             result[toggle["key"]] = bool(self.settings.get(toggle["key"], True))
         return result
 
+    def changes(self):
+        return {k: v for k, v in self.values().items() if v != self.initial.get(k)}
+
     def handle_event(self, event):
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            for key, rect in self.themes.items():
+                if rect.collidepoint(event.pos):
+                    self.settings["board_theme"] = key
+                    return None
             for toggle in self.toggles:
                 if toggle["rect"].collidepoint(event.pos):
                     key = toggle["key"]
@@ -95,9 +113,9 @@ class SettingsPanel:
             slider.handle_event(event)
         return None
 
-    def draw(self, surface, title="Настройки"):
-        pygame.draw.rect(surface, (38, 38, 44), self.rect, border_radius=16)
-        pygame.draw.rect(surface, (95, 95, 110), self.rect, 2, border_radius=16)
+    def draw(self, surface, title="Настройки", mouse_pos=None):
+        pygame.draw.rect(surface, (23, 33, 45), self.rect, border_radius=16)
+        pygame.draw.rect(surface, (57, 78, 98), self.rect, 2, border_radius=16)
 
         font_title = get_font(34, True)
         t = font_title.render(title, True, (255, 255, 255))
@@ -108,17 +126,28 @@ class SettingsPanel:
         for slider in self.sliders.values():
             slider.draw(surface, font_label, font_value)
 
-        mouse_pos = pygame.mouse.get_pos()
+        if mouse_pos is None:
+            mouse_pos = pygame.mouse.get_pos()
+        heading = get_font(18, True).render("Цвет доски", True, (205, 221, 235))
+        surface.blit(heading, (self.rect.x + 32, self.rect.bottom - 357))
+        for key, rect in self.themes.items():
+            name, light, dark = BOARD_THEMES[key]
+            active = self.settings.get("board_theme", "jade") == key
+            draw_button(surface, rect, name, (31, 69, 70) if active else (33, 46, 61),
+                        (45, 80, 90), mouse_pos, max_size=17, selected=active)
+            for i in range(4):
+                square = pygame.Rect(rect.x + 14 + (i % 2) * 13, rect.centery - 13 + (i // 2) * 13, 13, 13)
+                pygame.draw.rect(surface, light if i in (0, 3) else dark, square)
         for toggle in self.toggles:
             enabled = bool(self.settings.get(toggle["key"], True))
             draw_button(
                 surface, toggle["rect"], f"{toggle['label']}: {'ВКЛ' if enabled else 'ВЫКЛ'}",
-                (60, 140, 80) if enabled else (80, 80, 85),
-                (80, 180, 100) if enabled else (110, 110, 115),
+                (30, 104, 94) if enabled else (33, 46, 61),
+                (36, 124, 112) if enabled else (45, 62, 79),
                 mouse_pos, max_size=16, min_size=11, selected=enabled,
             )
 
-        draw_button(surface, self.save_rect, "Сохранить", (55, 145, 75), (75, 185, 95),
+        draw_button(surface, self.save_rect, "Сохранить", (25, 117, 99), (34, 138, 113),
                     mouse_pos, max_size=20, min_size=13)
-        draw_button(surface, self.cancel_rect, "Отмена", (110, 70, 70), (150, 90, 90),
+        draw_button(surface, self.cancel_rect, "Отмена", (48, 65, 81), (63, 84, 105),
                     mouse_pos, max_size=20, min_size=13)

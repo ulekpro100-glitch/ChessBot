@@ -1,6 +1,8 @@
 """Shared settings and opponents storage for ChessBot."""
 import copy
 import json
+import math
+import tempfile
 import os
 import sys
 
@@ -18,6 +20,7 @@ DEFAULT_SETTINGS = {
     "adaptive_elo": 650,
     "show_annotations": True,
     "sound_enabled": True,
+    "board_theme": "jade",
     "analysis_time": 0.3,
     "flip_board": False,
     "custom_skill": 10,
@@ -42,64 +45,106 @@ DEFAULT_OPPONENTS = [
 ]
 
 
-def _write_json(path, data):
-    directory = os.path.dirname(os.path.abspath(path))
-    if directory:
-        os.makedirs(directory, exist_ok=True)
-    tmp = path + ".tmp"
-    with open(tmp, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4, ensure_ascii=False)
-    os.replace(tmp, path)
+RANGES = {
+    "bot_draw_score": (0, 100), "white_bot_draw_score": (0, 100),
+    "white_bot_time": (0.5, 10), "analysis_time": (0.05, 1),
+    "adaptive_elo": (100, 1500), "custom_skill": (0, 20),
+    "custom_depth": (1, 20), "custom_time": (0.1, 5), "custom_blunder": (0, 60),
+}
 
 
-def load_settings(path=SETTINGS_FILE):
-    data = {}
-    if os.path.exists(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
-            if isinstance(loaded, dict):
-                data = loaded
-        except Exception:
-            data = {}
-    merged = copy.deepcopy(DEFAULT_SETTINGS)
-    for key, value in data.items():
-        merged[key] = value
+def _valid_number(value):
+    return type(value) is int or (type(value) is float and math.isfinite(value))
+
+
+def normalize(data):
+    merged = dict(data)
+    for key, default in DEFAULT_SETTINGS.items():
+        value = data.get(key)
+        if key == "board_theme" and value in ("jade", "oak", "ocean"):
+            merged[key] = value
+        elif key in RANGES and _valid_number(value):
+            lo, hi = RANGES[key]
+            merged[key] = type(default)(max(lo, min(hi, value)))
+        elif type(default) is bool and type(value) is bool:
+            merged[key] = value
+        else:
+            merged[key] = default
     return merged
 
 
+def _write_json(path, data):
+    directory = os.path.dirname(os.path.abspath(path))
+    os.makedirs(directory, exist_ok=True)
+    tmp = tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=directory, delete=False)
+    try:
+        with tmp:
+            json.dump(data, tmp, indent=4, ensure_ascii=False, allow_nan=False)
+            tmp.flush()
+            os.fsync(tmp.fileno())
+        os.replace(tmp.name, path)
+    finally:
+        if os.path.exists(tmp.name):
+            os.unlink(tmp.name)
+
+
+def _read(path):
+    try:
+        with open(path, encoding="utf-8-sig") as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return {}
+
+
+def load_settings(path=SETTINGS_FILE):
+    try:
+        data = _read(path)
+        if isinstance(data, dict):
+            return normalize(data)
+    except (OSError, ValueError):
+        pass
+    return DEFAULT_SETTINGS.copy()
+
+
 def save_settings(changes, path=SETTINGS_FILE):
-    """Merge changes into the current file, preserving unknown keys."""
-    merged = load_settings(path)
-    if isinstance(changes, dict):
-        merged.update(changes)
+    """Preserve unknown fields and keep an unreadable original intact."""
+    current = _read(path)
+    if not isinstance(current, dict):
+        raise ValueError("Повреждён файл настроек")
+    merged = normalize({**current, **changes})
     _write_json(path, merged)
     return merged
 
 
+def valid_opponent(opp):
+    if not isinstance(opp, dict) or not isinstance(opp.get("name"), str):
+        return False
+    if not opp["name"].strip() or not opp["name"].isprintable() or len(opp["name"]) > 120:
+        return False
+    if type(opp.get("is_adaptive", False)) is not bool:
+        return False
+    for key, lo, hi in (("elo", 1, 9999), ("skill", 0, 20), ("depth", 1, 100),
+                        ("time", 0.001, 60), ("blunder", 0, 1)):
+        value = opp.get(key)
+        if not _valid_number(value) or not lo <= value <= hi:
+            return False
+        if key in ("elo", "skill", "depth") and type(value) is not int:
+            return False
+    return True
+
+
 def load_opponents(path=OPPONENTS_FILE):
-    if os.path.exists(path):
-        try:
-            with open(path, "r", encoding="utf-8") as f:
-                data = json.load(f)
-            if isinstance(data, list) and data:
-                valid = []
-                for opp in data:
-                    if not isinstance(opp, dict):
-                        continue
-                    if not {"elo", "name", "blunder", "skill", "depth", "time"} <= set(opp):
-                        continue
-                    valid.append(opp)
-                if valid:
-                    return valid
-        except Exception:
-            pass
-    opponents = copy.deepcopy(DEFAULT_OPPONENTS)
     try:
-        save_opponents(opponents, path)
-    except Exception:
+        data = _read(path)
+        if isinstance(data, list):
+            valid = [opp for opp in data if valid_opponent(opp)]
+            if valid:
+                return valid
+        if not os.path.exists(path):
+            save_opponents(DEFAULT_OPPONENTS, path)
+    except (ValueError, OSError):
         pass
-    return opponents
+    return copy.deepcopy(DEFAULT_OPPONENTS)
 
 
 def save_opponents(opponents, path=OPPONENTS_FILE):

@@ -11,9 +11,12 @@ fi
 
 if [ -x .venv/bin/python ]; then
     PY=.venv/bin/python
-elif ! "$PY" -c "import pygame, chess" >/dev/null 2>&1; then
+fi
+if ! "$PY" -c "import pygame, chess, chess.engine, chess.pgn; assert pygame.IS_CE" >/dev/null 2>&1; then
     echo "Installing dependencies into .venv..."
-    "$PY" -m venv .venv
+    if [ ! -x .venv/bin/python ]; then
+        "$PY" -m venv .venv
+    fi
     PY=.venv/bin/python
     "$PY" -m pip install --disable-pip-version-check -q -r requirements.txt
 fi
@@ -25,7 +28,6 @@ if [ "$(uname -s)" = "Darwin" ]; then
     elif [ -f ./stockfish-macos-x64 ]; then
         ENGINE=./stockfish-macos-x64
     fi
-    xattr -dr com.apple.quarantine . 2>/dev/null || true
 fi
 chmod +x "$ENGINE" 2>/dev/null || true
 

@@ -1,4 +1,5 @@
 @echo off
+cd /d "%~dp0" || exit /b 1
 chcp 65001 >nul
 title ChessBot PRO
 color 0A
@@ -8,6 +9,10 @@ echo            ChessBot PRO
 echo =========================================
 echo.
 
+if exist ".venv\Scripts\python.exe" (
+    set "PY=.venv\Scripts\python.exe"
+    goto dependencies
+)
 set "PY=python"
 where python >nul 2>nul
 if errorlevel 1 (
@@ -20,8 +25,9 @@ if errorlevel 1 (
     set "PY=py"
 )
 
+:dependencies
 echo [1/2] Checking dependencies...
-%PY% -c "import pygame, chess" >nul 2>nul
+%PY% -c "import pygame, chess, chess.engine, chess.pgn; assert pygame.IS_CE" >nul 2>nul
 if errorlevel 1 (
     echo Installing dependencies from requirements.txt...
     %PY% -m pip install -r requirements.txt --disable-pip-version-check
