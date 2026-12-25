@@ -131,7 +131,7 @@ def blit_svg(surface, body, rect, view=(100, 100)):
 @lru_cache(maxsize=32)
 def badge(key):
     bg = STYLES[key][-1]
-    return oval(50, 50, 50, 50, bg) + ("" if key == "Mittens" else portrait(key))
+    return oval(50, 50, 50, 50, bg) + portrait(key)
 
 
 @lru_cache(maxsize=32)
@@ -155,8 +155,6 @@ def landscape(key):
                 x1 = 170 + col * (34 + row * 6)
                 x2 = 170 + col * (40 + row * 6)
                 result += path(f"M{x1} {top}h{34 + row*6}L{x2+40+row*6} {bottom}H{x2}Z", "#28354b")
-    if key == "Mittens":
-        return result
     result += oval(170, 194, 75, 10, "#101929")
     result += '<g transform="translate(72 15) scale(1.96)">' + portrait(key) + '</g>'
     return result
@@ -164,55 +162,31 @@ def landscape(key):
 
 @lru_cache(maxsize=1)
 def _tabby():
-    # Clip the original portrait to the kitten's outline so the same sky
-    # and chessboard remain visible behind every opponent.
-    source = pygame.image.load(str(Path(__file__).with_name("assets") / "mittens.png"))
-    cutout = pygame.Surface(source.get_size(), pygame.SRCALPHA)
-    outline = [
-        (50, 48), (52, 31), (56, 23), (61, 21), (71, 25), (86, 36),
-        (108, 62), (120, 57), (132, 58), (134, 54), (139, 66), (139, 51),
-        (155, 52), (155, 57), (161, 54), (164, 64), (168, 56), (169, 62),
-        (173, 57), (184, 57), (195, 62), (215, 39), (234, 24), (244, 21),
-        (249, 24), (253, 34), (254, 53), (251, 89), (246, 115), (249, 128),
-        (247, 140), (241, 145), (246, 146), (241, 156), (239, 154),
-        (239, 169), (233, 168), (237, 172), (232, 193), (226, 201),
-        (205, 217), (218, 237), (213, 236), (224, 246), (220, 247),
-        (228, 258), (232, 275), (233, 297), (231, 333), (69, 333),
-        (66, 297), (67, 270), (73, 249), (79, 247), (76, 244), (83, 242),
-        (80, 238), (98, 217), (78, 203), (71, 194), (63, 162), (68, 160),
-        (62, 158), (59, 152), (63, 151), (56, 143), (62, 142), (54, 135),
-        (55, 123), (58, 114), (53, 89),
-    ]
-    pygame.draw.polygon(cutout, "white", outline)
-    cutout.blit(source, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
-    return cutout
+    return pygame.image.load(str(Path(__file__).with_name("assets") / "mittens.png"))
 
 
 @lru_cache(maxsize=32)
-def _tabby_portrait(width, height, large):
-    key = "Mittens"
-    view = (340, 238) if large else (100, 100)
-    background = landscape(key) if large else badge(key)
-    image = raster(background, *view, width, height).copy()
-    if large:
-        w = round(height * 304 / 334)
-        kitten = pygame.transform.smoothscale(_tabby(), (w, height))
-        image.blit(kitten, ((width - w) // 2, 0))
-    else:
-        face = _tabby().subsurface((18, 8, 268, 268))
-        image.blit(pygame.transform.smoothscale(face, (width, height)), (0, 0))
-        # Clip the chest to the curved bottom of the badge, leaving ears free.
-        mask = pygame.Surface((width, height), pygame.SRCALPHA)
-        pygame.draw.ellipse(mask, "white", mask.get_rect())
-        pygame.draw.rect(mask, "white", (0, 0, width, height // 2))
-        image.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+def _tabby_portrait(width, height):
+    # Keep the entire photograph, including the paws. Use a native pixel
+    # mask here because pygame.draw receives scaled logical coordinates.
+    photo = _tabby()
+    fit = photo.get_rect().fit((0, 0, width, height))
+    radius = max(2, round(fit.width * .075))
+    frame = (f'<rect width="{fit.width}" height="{fit.height}" '
+             f'rx="{radius}" fill="white"/>')
+    image = raster(frame, *fit.size, *fit.size).copy()
+    image.blit(pygame.transform.smoothscale(photo, fit.size), (0, 0),
+               special_flags=pygame.BLEND_RGBA_MULT)
     return image
 
 
 def draw_portrait(screen, key, rect, *, large=False):
     if key == "Mittens":
-        w, h = (round(value * ui_widgets.FONT_SCALE) for value in rect[2:])
-        screen.blit(_tabby_portrait(w, h, large), rect[:2])
+        scale = ui_widgets.FONT_SCALE
+        x, y, w, h = rect
+        image = _tabby_portrait(round(w * scale), round(h * scale))
+        screen.blit(image, (x + (w - image.get_width() / scale) / 2,
+                            y + (h - image.get_height() / scale) / 2))
     elif large:
         blit_svg(screen, landscape(key), rect, (340, 238))
     else:

@@ -1,8 +1,8 @@
 $ErrorActionPreference = 'Stop'
 $repo = 'ulekpro100-glitch/ChessBot'
-$tag = 'v1.0.6'
-$asset = 'ChessBot-v1.0.6-windows-x64.zip'
-$expectedHash = '9ac62ddd986e93ab1fe1b49fc73684dd2568f9ecf04344ab43d7a38c8838f582'
+$tag = 'v1.0.7'
+$asset = 'ChessBot-v1.0.7-windows-x64.zip'
+$expectedHash = 'fb925627b75d91b335a8370ed7f08a1c4a13f343ef6422410f9a6b6bfc6c76aa'
 $url = "https://github.com/$repo/releases/download/$tag/$asset"
 
 if ($env:CHESSBOT_INSTALL_DIR) {

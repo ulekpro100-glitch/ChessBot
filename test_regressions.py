@@ -196,6 +196,64 @@ class DisplayTests(unittest.TestCase):
 
 
 class AppFlowTests(unittest.TestCase):
+    def test_brilliant_survives_recapture_until_next_player_move(self):
+        engine = Mock(options={})
+        engine.play.side_effect = [
+            chess.engine.PlayResult(chess.Move.from_uci(move), None)
+            for move in ("e7e5", "b8c6", "c6e5", "d7d6")
+        ]
+        engine.analyse.return_value = {"score": chess.engine.PovScore(chess.engine.Cp(0), True)}
+        seen = {}
+        draw = bot.draw_board
+
+        def record(screen, board, *args, **kwargs):
+            seen[len(board.move_stack)] = kwargs.get("brilliant_square")
+            draw(screen, board, *args, **kwargs)
+
+        def key(code):
+            pygame.event.post(pygame.event.Event(pygame.KEYDOWN, key=code, unicode="", mod=0))
+
+        def scenario():
+            key(pygame.K_RETURN)
+            yield
+            for ply, move in enumerate(("e2e4", "d1h5", "h5e5", "g1f3"), start=1):
+                for square in (move[:2], move[2:]):
+                    xy = bot.sq_xy(chess.parse_square(square), False)
+                    pos = tuple(round(v * bot.UI_SCALE) for v in xy)
+                    for event in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
+                        pygame.event.post(pygame.event.Event(event, pos=pos, button=1))
+                for _ in range(120):
+                    yield
+                    if 2 * ply in seen:
+                        break
+                expected = chess.E5 if ply == 3 else None
+                self.assertEqual(seen[2 * ply - 1], expected)
+                self.assertEqual(seen[2 * ply], expected)
+            seen.clear()
+            key(pygame.K_u)
+            yield
+            self.assertEqual(seen[6], chess.E5)
+            key(pygame.K_u)
+            yield
+            self.assertIsNone(seen[4])
+            pygame.event.post(pygame.event.Event(pygame.QUIT))
+            yield
+
+        frames = scenario()
+        with patch.object(bot.chess.engine.SimpleEngine, "popen_uci", return_value=engine), \
+             patch.object(bot, "find_engine_path", return_value=__file__), \
+             patch.object(bot, "load_opponents", return_value=[storage.MITTENS.copy()]), \
+             patch.object(bot, "load_settings", return_value=storage.DEFAULT_SETTINGS.copy()), \
+             patch.object(bot, "init_audio"), patch.object(bot, "draw_board", record), \
+             patch.object(pygame.display, "get_desktop_sizes", return_value=[(1280, 720)]), \
+             patch.object(pygame.display, "flip", side_effect=lambda: next(frames)):
+            try:
+                with self.assertRaises(SystemExit) as result:
+                    bot.main()
+                self.assertEqual(result.exception.code, 0)
+            finally:
+                bot.set_layout(1250, 1)
+
     def test_scaled_black_game_pause_undo_and_review(self):
         """Drive the production event loop at 720p with deterministic UCI replies."""
         engine = Mock(options={})
@@ -312,8 +370,16 @@ class ArtworkTests(unittest.TestCase):
                     bot.draw_board(view, chess.Board(), flipped=side)
                     bot.draw_promotion_menu(view, side)
                 for key in artwork.STYLES:
-                    artwork.blit_svg(view, artwork.landscape(key), (0, 0, 340, 238), (340, 238))
-                    artwork.blit_svg(view, artwork.badge(key), (0, 0, 56, 56))
+                    artwork.draw_portrait(view, key, (0, 0, 340, 238), large=True)
+                    artwork.draw_portrait(view, key, (0, 0, 56, 56))
+                # Both forelegs must survive display scaling at the bottom of the photo.
+                for w, h in ((264, 290), (56, 56), (48, 48)):
+                    image = artwork._tabby_portrait(round(w * scale), round(h * scale))
+                    for fraction in (.27, .73):
+                        pixel = image.get_at((round(image.get_width() * fraction),
+                                              round(image.get_height() * .94)))
+                        self.assertGreater(pixel.r, 150)
+                        self.assertEqual(pixel.a, 255)
                 self.assertEqual(artwork.identity({"name": "Other bot"}), "custom")
             finally:
                 bot.set_layout(1250, 1)

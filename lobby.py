@@ -66,9 +66,17 @@ def draw_setup(screen, opponents, settings, time_idx, mouse, times, selected, pl
     panel = pygame.Rect(left, 112, 372, 710)
     pygame.draw.rect(screen, PANEL, panel, border_radius=23)
     pygame.draw.rect(screen, EDGE, panel, 1, border_radius=23)
-    draw_portrait(screen, identity(current), (left + 16, 128, 340, 238), large=True)
-    draw_fitted_text(screen, opponent_name(current), (left + 12, 380, 348, 44), WHITE, 30)
-    draw_fitted_text(screen, rating(current), (left + 12, 430, 348, 28), MINT, 18)
+    if identity(current) == "Mittens":
+        draw_portrait(screen, "Mittens", (left + 54, 127, 264, 290), large=True)
+        draw_fitted_text(screen, opponent_name(current), (left + 54, 422, 174, 50),
+                         WHITE, 28, align="left")
+        rank = pygame.Rect(left + 238, 432, 80, 31)
+        pygame.draw.rect(screen, FOCUS, rank, border_radius=10)
+        draw_fitted_text(screen, rating(current), rank, MINT, 17)
+    else:
+        draw_portrait(screen, identity(current), (left + 16, 128, 340, 238), large=True)
+        draw_fitted_text(screen, opponent_name(current), (left + 12, 380, 348, 44), WHITE, 30)
+        draw_fitted_text(screen, rating(current), (left + 12, 430, 348, 28), MINT, 18)
     pygame.draw.line(screen, EDGE, (left + 25, 478), (left + 347, 478))
     label(screen, "Ваш цвет", left + 25, 495, 18, SUB, True)
     for i, (key, text) in enumerate((("white", "Белые"), ("black", "Чёрные"))):

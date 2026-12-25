@@ -13,13 +13,13 @@
 
 ## Быстрый старт
 
-[Скачайте ChessBot v1.0.6](https://github.com/ulekpro100-glitch/ChessBot/releases/tag/v1.0.6) для своей системы или воспользуйтесь [установщиком](#установка). Во все три архива входит Stockfish 19.
+[Скачайте ChessBot v1.0.7](https://github.com/ulekpro100-glitch/ChessBot/releases/tag/v1.0.7) для своей системы или воспользуйтесь [установщиком](#установка). Во все три архива входит Stockfish 19.
 
 | Система | Архив | Как запустить после распаковки |
 |---|---|---|
-| Windows x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.6/ChessBot-v1.0.6-windows-x64.zip) | Откройте `ChessBot.exe`. Устанавливать Python не нужно. |
-| Linux x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.6/ChessBot-v1.0.6-linux-x64.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
-| macOS Intel и Apple Silicon | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.6/ChessBot-v1.0.6-macos-universal.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
+| Windows x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.7/ChessBot-v1.0.7-windows-x64.zip) | Откройте `ChessBot.exe`. Устанавливать Python не нужно. |
+| Linux x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.7/ChessBot-v1.0.7-linux-x64.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
+| macOS Intel и Apple Silicon | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.7/ChessBot-v1.0.7-macos-universal.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
 
 В Linux и macOS при первом запуске для установки недостающих зависимостей требуется интернет. Если архиватор не сохранил атрибуты запуска, выполните `chmod +x start_game.sh stockfish` в распакованной папке. Для [запуска из исходников](#запуск-из-исходников) движок скачивается отдельно.
 

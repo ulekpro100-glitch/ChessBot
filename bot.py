@@ -38,7 +38,7 @@ from ui_widgets import (
 )
 
 # --- Window / board geometry ---
-VERSION = "1.0.6"
+VERSION = "1.0.7"
 GAME_SIZE = 900
 BOARD_SIZE = 900
 SIDEBAR_X = BOARD_SIZE
@@ -925,7 +925,7 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
     if drag_piece is not None and drag_pos is not None:
         draw_piece(screen, drag_piece, drag_pos)
 
-    if brilliant_square is not None and board.piece_at(brilliant_square):
+    if brilliant_square is not None:
         draw_brilliant_badge(screen, brilliant_square, flipped)
 
     if white_time is not None and black_time is not None:
@@ -1389,10 +1389,10 @@ def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_
 
 
 def draw_post_game(screen, board, flipped, result_text, result_color, analysis_state,
-                   mouse_pos, message, message_color):
+                   mouse_pos, message, message_color, brilliant_square=None):
     screen.fill(BG_COLOR)
     last_move = board.peek() if board.move_stack else None
-    draw_board(screen, board, flipped=flipped, last_move=last_move)
+    draw_board(screen, board, flipped=flipped, last_move=last_move, brilliant_square=brilliant_square)
     overlay = make_layer(BOARD_SIZE, HEIGHT)
     overlay.fill((6, 16, 23, 36))
     screen.blit(overlay, (BOARD_X, 0))
@@ -1630,7 +1630,7 @@ def run_session(screen, clock, engine, is_fullscreen):
     player = chess.WHITE
     rated = True
     history_floor = 0
-    clock_history = []
+    undo_history = []
     confirm = None
     orientation = flip_board
 
@@ -1858,7 +1858,7 @@ def run_session(screen, clock, engine, is_fullscreen):
         confirm = None
         sidebar_collapsed = False
         set_board_offset(False)
-        clock_history.clear()
+        undo_history.clear()
         if custom_board is None:
             board = chess.Board()
             start_fen = board.fen()
@@ -1975,7 +1975,7 @@ def run_session(screen, clock, engine, is_fullscreen):
         for _ in range(count):
             board.pop()
             move_sans.pop()
-            white_time, black_time = clock_history.pop()
+            white_time, black_time, brilliant_square = undo_history.pop()
         move_queue.clear()
         saved_arrows.clear()
         eval_score = None
@@ -1990,7 +1990,6 @@ def run_session(screen, clock, engine, is_fullscreen):
         anim_piece = None
         anim_progress = 0.0
         current_move = None
-        brilliant_square = None
         promotion_pending = False
         promotion_from_sq = None
         promotion_to_sq = None
@@ -2781,15 +2780,16 @@ def run_session(screen, clock, engine, is_fullscreen):
                             and (eval_score is None or (eval_score if player else -eval_score) >= -100)
                             and is_brilliant_move(pre_board, move_to_push)):
                         was_brilliant = True
-                    clock_history.append((white_time, black_time))
+                    undo_history.append((white_time, black_time, brilliant_square))
                     board.push(move_to_push)
                     move_sans.append(current_move_san)
                     eval_score = None
                     eval_gen += 1
                     eval_result.update(gen=eval_gen, done=False, score=None)
-                    brilliant_square = move_to_push.to_square if was_brilliant else None
-                    if was_brilliant:
-                        toast("Блестящий ход!!", ANN_BRILLIANT, 2.5)
+                    # The award belongs to the player's last completed move,
+                    # even when the opponent immediately takes the sacrifice.
+                    if mover_color == player:
+                        brilliant_square = move_to_push.to_square if was_brilliant else None
                     if time_limit > 0 and time_inc > 0:
                         if mover_color == chess.WHITE:
                             white_time = min(5999.0, white_time + time_inc)
@@ -2926,7 +2926,7 @@ def run_session(screen, clock, engine, is_fullscreen):
                 drag_pos if dragging else None, drag_from_sq, last_move,
                 white_time if time_limit and sidebar_collapsed else None,
                 black_time if time_limit and sidebar_collapsed else None,
-                brilliant_square=brilliant_square if not queue_mode else None,
+                brilliant_square=brilliant_square,
             )
             for start_sq, end_sq in saved_arrows:
                 draw_arrow(screen, sq_xy(start_sq, flip_board), sq_xy(end_sq, flip_board))
@@ -2949,6 +2949,8 @@ def run_session(screen, clock, engine, is_fullscreen):
                 msg, msg_col = "РЕЖИМ ОЧЕРЕДИ: отпустите колесико для запуска", (120, 255, 150)
             elif active_msg:
                 msg, msg_col = active_msg, toast_color
+            elif brilliant_square is not None:
+                msg, msg_col = "Блестящий ход!!", ANN_BRILLIANT
             else:
                 msg, msg_col = advice_text, advice_color
             if not sidebar_collapsed:
@@ -2964,7 +2966,7 @@ def run_session(screen, clock, engine, is_fullscreen):
             if sidebar_collapsed:
                 screen.fill(BG_COLOR)
                 last_move = board.peek() if board.move_stack else None
-                draw_board(screen, board, flip_board, last_move=last_move)
+                draw_board(screen, board, flip_board, last_move=last_move, brilliant_square=brilliant_square)
                 overlay = make_layer(BOARD_SIZE, HEIGHT)
                 overlay.fill((0, 0, 0, 190))
                 screen.blit(overlay, (BOARD_X, 0))
@@ -3002,7 +3004,7 @@ def run_session(screen, clock, engine, is_fullscreen):
             else:
                 post_game_buttons = draw_post_game(
                     screen, board, flip_board, post_game_result, post_game_color,
-                    analysis_state, mouse_pos, msg, msg_col)
+                    analysis_state, mouse_pos, msg, msg_col, brilliant_square)
             draw_panel_toggle(screen, sidebar_collapsed, mouse_pos)
 
         elif app_state == "REVIEW":
