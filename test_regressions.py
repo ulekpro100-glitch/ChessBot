@@ -106,10 +106,24 @@ class RuleTests(unittest.TestCase):
             self.assertFalse(bot.analysis_state["done"])
             self.assertFalse(bot.analysis_state["running"])
 
+    def test_windows_engine_has_no_console(self):
+        with patch.object(bot.sys, "platform", "win32"), \
+             patch.object(bot.subprocess, "CREATE_NO_WINDOW", 0x08000000, create=True), \
+             patch.object(chess.engine.SimpleEngine, "popen_uci") as launch:
+            bot.open_engine("stockfish.exe")
+            launch.assert_called_once_with("stockfish.exe", timeout=5, creationflags=0x08000000)
+
+    def test_unix_engine_uses_standard_pipes(self):
+        for platform in ("linux", "darwin"):
+            with patch.object(bot.sys, "platform", platform), \
+                 patch.object(chess.engine.SimpleEngine, "popen_uci") as launch:
+                bot.open_engine("./stockfish", timeout=8)
+                launch.assert_called_once_with("./stockfish", timeout=8)
+
     @unittest.skipUnless(os.environ.get("CHESSBOT_TEST_ENGINE"), "Set CHESSBOT_TEST_ENGINE=1 for UCI")
     def test_local_stockfish(self):
         board = chess.Board()
-        with chess.engine.SimpleEngine.popen_uci(bot.find_engine_path(), timeout=5) as engine:
+        with bot.open_engine(bot.find_engine_path()) as engine:
             for _ in range(4):
                 result = rules.engine_move(engine, board, 8, 6, .1, 20)
                 self.assertIn(result.move, board.legal_moves)

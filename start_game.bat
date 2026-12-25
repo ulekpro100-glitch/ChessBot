@@ -46,9 +46,9 @@ if not exist "stockfish.exe" (
 )
 
 echo [2/2] Starting ChessBot...
-echo.
-%PY% bot.py
-
-echo.
-echo ChessBot closed.
-pause
+"%PY%" -c "import subprocess, sys; subprocess.Popen([sys.executable, 'bot.py'], creationflags=subprocess.CREATE_NO_WINDOW)"
+if errorlevel 1 (
+    echo Failed to launch ChessBot.
+    pause
+    exit /b 1
+)

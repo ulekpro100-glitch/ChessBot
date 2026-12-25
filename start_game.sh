@@ -37,4 +37,14 @@ if [ ! -x "$ENGINE" ]; then
     exit 1
 fi
 
+# A terminal launched by the user can close as soon as the game opens.
+# Keep self-tests and scripted runs in the foreground for their exit status.
+if [ "$#" -eq 0 ] && [ -t 0 ]; then
+    log_dir="${XDG_STATE_HOME:-$HOME/.local/state}/ChessBot"
+    mkdir -p "$log_dir"
+    nohup "$PY" bot.py </dev/null >"$log_dir/launch.log" 2>&1 &
+    echo "ChessBot started. You can close this terminal. Log: $log_dir/launch.log"
+    exit 0
+fi
+
 exec "$PY" bot.py "$@"

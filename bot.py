@@ -7,6 +7,7 @@ import os
 import random
 import re
 import shutil
+import subprocess
 import sys
 import lobby
 import artwork
@@ -38,7 +39,7 @@ from ui_widgets import (
 )
 
 # --- Window / board geometry ---
-VERSION = "1.0.7"
+VERSION = "1.0.8"
 GAME_SIZE = 900
 BOARD_SIZE = 900
 SIDEBAR_X = BOARD_SIZE
@@ -1455,6 +1456,14 @@ def draw_post_game(screen, board, flipped, result_text, result_color, analysis_s
 # ---------------------------------------------------------------------------
 # Main application
 # ---------------------------------------------------------------------------
+def open_engine(path, *, timeout=5):
+    """Keep Stockfish's UCI pipes, without a separate Windows console."""
+    options = {}
+    if sys.platform == "win32":
+        options["creationflags"] = subprocess.CREATE_NO_WINDOW
+    return chess.engine.SimpleEngine.popen_uci(path, timeout=timeout, **options)
+
+
 def find_engine_path():
     names = ["stockfish.exe", "stockfish"] if os.name == "nt" else ["stockfish"]
     if sys.platform == "darwin":
@@ -1552,7 +1561,7 @@ def main():
                     engine_path = shutil.which(engine_path)
                 if not engine_path:
                     raise FileNotFoundError("Stockfish")
-                engine = chess.engine.SimpleEngine.popen_uci(engine_path, timeout=5)
+                engine = open_engine(engine_path)
             except (OSError, TimeoutError, chess.engine.EngineError, ValueError) as exc:
                 print(f"Ошибка запуска Stockfish ({engine_path}): {exc}")
                 if not engine_error_dialog(screen, clock):
@@ -3057,7 +3066,7 @@ def self_test():
         draw_menu(display, [MITTENS], settings, 0, (0, 0))
         SettingsPanel(settings, (215, 30, 820, 840)).draw(display)
         board = chess.Board()
-        with chess.engine.SimpleEngine.popen_uci(find_engine_path(), timeout=8) as engine:
+        with open_engine(find_engine_path(), timeout=8) as engine:
             for _ in range(2):
                 reply = engine_move(engine, board, 8, 5, 0.1, 20)
                 if reply.move not in board.legal_moves:
