@@ -14,6 +14,8 @@ SETTINGS_FILE = os.path.join(BASE_DIR, "settings.json")
 OPPONENTS_FILE = os.path.join(BASE_DIR, "opponents.json")
 
 DEFAULT_SETTINGS = {
+    "vsync": False,
+    "fps_limit": 0,
     "bot_draw_score": 20,
     "white_bot_draw_score": 20,
     "white_bot_time": 2.0,
@@ -49,6 +51,7 @@ DEFAULT_OPPONENTS = [
 
 
 RANGES = {
+    "fps_limit": (0, 999),
     "bot_draw_score": (0, 100), "white_bot_draw_score": (0, 100),
     "white_bot_time": (0.5, 10), "analysis_time": (0.05, 1),
     "adaptive_elo": (100, 1500), "custom_skill": (0, 20),

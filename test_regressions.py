@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import Mock, patch
 
@@ -138,6 +139,25 @@ class RuleTests(unittest.TestCase):
 
 
 class StorageTests(unittest.TestCase):
+    def test_video_settings(self):
+        panel = bot.SettingsPanel(storage.DEFAULT_SETTINGS, (0, 0, 820, 840))
+        for rect in (panel.sync_rect, panel.fps_rect):
+            panel.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center))
+        for c in "144":
+            panel.handle_event(pygame.event.Event(pygame.KEYDOWN, key=ord(c), unicode=c))
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "settings.json"
+            storage.save_settings(panel.changes(), path)
+            settings = storage.load_settings(path)
+        self.assertTrue(settings["vsync"])
+        self.assertEqual(settings["fps_limit"], 144)
+        with patch.object(pygame.display, "is_vsync", return_value=False, create=True), \
+             patch.object(pygame.display, "get_current_refresh_rate", return_value=75, create=True):
+            self.assertEqual(bot.frame_limit(settings), 75)
+            self.assertEqual(bot.frame_limit(dict(settings, vsync=False)), 144)
+            self.assertEqual(bot.frame_limit(storage.DEFAULT_SETTINGS), 0)
+            self.assertEqual(bot.frame_limit(dict(settings, fps_limit=30)), 30)
+
     def test_legacy_mittens_does_not_overwrite_user_file(self):
         old = dict(storage.MITTENS, elo=9999, depth=20)
         custom = dict(old, name="Other")
@@ -236,7 +256,8 @@ class AppFlowTests(unittest.TestCase):
                     pos = tuple(round(v * bot.UI_SCALE) for v in xy)
                     for event in (pygame.MOUSEBUTTONDOWN, pygame.MOUSEBUTTONUP):
                         pygame.event.post(pygame.event.Event(event, pos=pos, button=1))
-                for _ in range(120):
+                deadline = time.monotonic() + 3
+                while time.monotonic() < deadline:
                     yield
                     if 2 * ply in seen:
                         break
@@ -290,7 +311,8 @@ class AppFlowTests(unittest.TestCase):
                 pygame.event.post(pygame.event.Event(event, pos=pos, button=1))
 
         def expect(board):
-            for _ in range(90):
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
                 if snapshots and snapshots[-1] == board.fen():
                     return
                 yield
@@ -308,7 +330,8 @@ class AppFlowTests(unittest.TestCase):
             yield
             for sq in (chess.E7, chess.E5):
                 click(bot.sq_xy(sq, True))
-            for _ in range(16):
+            deadline = time.monotonic() + .25
+            while time.monotonic() < deadline:
                 yield
             self.assertEqual(snapshots[-1], start.fen())
             key(pygame.K_p)
@@ -353,6 +376,26 @@ class AppFlowTests(unittest.TestCase):
 
 
 class ArtworkTests(unittest.TestCase):
+    def test_cached_position_matches_fresh_render(self):
+        pygame.init()
+        bot.set_layout(1250, 1)
+        board = chess.Board()
+        screen = bot.Viewport(pygame.Surface((1250, 900)))
+        for i in range(3):
+            if i == 1:
+                board.push_san("e4")
+            for flipped in (False, True):
+                for selected in (None, chess.E7):
+                    options = dict(flipped=flipped, selected_square=selected,
+                                   last_move=board.peek() if board.move_stack else None)
+                    bot.draw_board(screen, board, **options)
+                    screen.fill("black")
+                    bot.draw_board(screen, board, **options)
+                    fresh = pygame.Surface((1250, 900))
+                    bot.draw_board(fresh, board, **options)
+                    self.assertEqual(pygame.image.tobytes(screen.raw, "RGB"),
+                                     pygame.image.tobytes(fresh, "RGB"))
+
     def test_theme_selection_and_persistence(self):
         from settings_ui import SettingsPanel, BOARD_THEMES
         panel = SettingsPanel(storage.DEFAULT_SETTINGS, (215, 30, 820, 840))

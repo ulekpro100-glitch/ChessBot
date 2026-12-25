@@ -52,7 +52,7 @@ class SettingsPanel:
         for i, key in enumerate(RIGHT_KEYS):
             self.sliders[key] = self._make_slider(key, right_x, base_y + i * row_step, col_w)
 
-        toggle_y = self.rect.bottom - 211
+        toggle_y = self.rect.bottom - 236
         toggle_h = 46
         toggle_gap = 12
         toggle_w = (inner_w - toggle_gap * (len(TOGGLE_SPECS) - 1)) // len(TOGGLE_SPECS)
@@ -63,6 +63,11 @@ class SettingsPanel:
         self.themes = {key: pygame.Rect(item["rect"].x, self.rect.bottom - 318,
                                         toggle_w, 60)
                        for key, item in zip(BOARD_THEMES, self.toggles)}
+        self.settings.setdefault("vsync", False)
+        self.fps_text = str(settings.get("fps_limit", 0))
+        self.focused = self.replace = False
+        self.sync_rect = pygame.Rect(inner_x, toggle_y + 64, toggle_w, 46)
+        self.fps_rect = pygame.Rect(self.rect.right - 134, toggle_y + 64, 102, 46)
 
         btn_w = 190
         btn_h = 54
@@ -85,6 +90,7 @@ class SettingsPanel:
 
     def values(self):
         result = dict(self.settings)
+        result["fps_limit"] = int(self.fps_text or "0")
         result.update({key: (slider.val if slider.is_float else int(round(slider.val)))
                        for key, slider in self.sliders.items()})
         for toggle in self.toggles:
@@ -95,7 +101,24 @@ class SettingsPanel:
         return {k: v for k, v in self.values().items() if v != self.initial.get(k)}
 
     def handle_event(self, event):
+        if self.focused and event.type == pygame.KEYDOWN:
+            if event.key in (pygame.K_RETURN, pygame.K_KP_ENTER, pygame.K_TAB):
+                self.focused = False
+            elif event.key == pygame.K_a and event.mod & (pygame.KMOD_CTRL | pygame.KMOD_META):
+                self.replace = True
+            elif event.key in (pygame.K_BACKSPACE, pygame.K_DELETE):
+                self.fps_text = "" if self.replace or event.key == pygame.K_DELETE else self.fps_text[:-1]
+                self.replace = False
+            elif event.unicode and event.unicode in "0123456789":
+                value = "" if self.replace or self.fps_text == "0" else self.fps_text
+                self.fps_text = (value + event.unicode)[:3]
+                self.replace = False
+            return None
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+            self.focused = self.replace = self.fps_rect.collidepoint(event.pos)
+            if self.sync_rect.collidepoint(event.pos):
+                self.settings["vsync"] = not self.settings["vsync"]
+                return None
             for key, rect in self.themes.items():
                 if rect.collidepoint(event.pos):
                     self.settings["board_theme"] = key
@@ -146,6 +169,25 @@ class SettingsPanel:
                 (36, 124, 112) if enabled else (45, 62, 79),
                 mouse_pos, max_size=16, min_size=11, selected=enabled,
             )
+
+        sync = self.settings["vsync"]
+        draw_button(surface, self.sync_rect, "V-Sync  ·  " + ("ВКЛ" if sync else "ВЫКЛ"),
+                    (30, 104, 94) if sync else (33, 46, 61), (45, 80, 90),
+                    mouse_pos, max_size=17, selected=sync)
+        label = "Лимит FPS    ·    0 — без ограничения"
+        surface.blit(font_label.render(label, True, (205, 221, 235)),
+                     (self.sync_rect.right + 24, self.fps_rect.y + 12))
+        r = self.fps_rect
+        pygame.draw.rect(surface, (13, 24, 35), r, border_radius=10)
+        pygame.draw.rect(surface, (104, 232, 192) if self.focused else (80, 105, 127),
+                         r, 2, border_radius=10)
+        text = self.fps_text or (" " if self.focused else "0")
+        if self.focused and not self.replace:
+            text += "|"
+        if self.focused and self.replace:
+            pygame.draw.rect(surface, (30, 104, 94), r.inflate(-20, -12), border_radius=6)
+        value = get_font(20, True).render(text, True, (239, 245, 248))
+        surface.blit(value, value.get_rect(center=r.center))
 
         draw_button(surface, self.save_rect, "Сохранить", (25, 117, 99), (34, 138, 113),
                     mouse_pos, max_size=20, min_size=13)

@@ -13,6 +13,7 @@ import lobby
 import artwork
 from game_rules import engine_move, game_result, move_rows, position_at, undo_count
 import threading
+import time
 
 import chess
 import chess.engine
@@ -39,7 +40,7 @@ from ui_widgets import (
 )
 
 # --- Window / board geometry ---
-VERSION = "1.0.9"
+VERSION = "1.0.10"
 GAME_SIZE = 900
 BOARD_SIZE = 900
 SIDEBAR_X = BOARD_SIZE
@@ -98,10 +99,11 @@ def make_layer(width, height):
 
 class Viewport:
     """Native-resolution screen addressed with logical UI coordinates."""
-    __slots__ = ("raw",)
+    __slots__ = ("raw", "board_cache", "sidebar_cache")
 
     def __init__(self, raw):
         self.raw = raw
+        self.board_cache = self.sidebar_cache = (None, None)
 
     def blit(self, source, dest, *args, **kwargs):
         if isinstance(dest, pygame.Rect):
@@ -852,6 +854,41 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
     if inspect_moves is None:
         inspect_moves = []
 
+    # Keep one opaque snapshot per viewport. Moving pieces, badges and
+    # clocks stay live, so animation frames reuse the same position.
+    hidden = (anim_piece[1] if anim_piece else None,
+              drag_from_sq if drag_piece is not None else None)
+    if isinstance(screen, Viewport):
+        key = (BOARD_X, BOARD_SIZE, UI_SCALE, WHITE_SQ, BLACK_SQ, flipped,
+               board.pawns, board.knights, board.bishops, board.rooks, board.queens,
+               board.kings, board.occupied_co[chess.WHITE], board.turn, last_move,
+               selected_square, tuple(valid_moves), tuple(inspect_moves), hidden)
+        old, image = screen.board_cache
+        if key == old:
+            screen.blit(image, (BOARD_X, 0))
+        else:
+            _draw_position(screen, board, flipped, selected_square, valid_moves,
+                           inspect_moves, hidden, last_move, font_coord)
+            x = round(BOARD_X * UI_SCALE)
+            region = pygame.Rect(x, 0, round((BOARD_X + BOARD_SIZE) * UI_SCALE) - x,
+                                 round(BOARD_SIZE * UI_SCALE)).clip(screen.raw.get_rect())
+            screen.board_cache = key, screen.raw.subsurface(region).copy()
+    else:
+        _draw_position(screen, board, flipped, selected_square, valid_moves,
+                       inspect_moves, hidden, last_move, font_coord)
+
+    if anim_piece and anim_pos:
+        draw_piece(screen, anim_piece[0], anim_pos)
+    if drag_piece is not None and drag_pos is not None:
+        draw_piece(screen, drag_piece, drag_pos)
+    if brilliant_square is not None:
+        draw_brilliant_badge(screen, brilliant_square, flipped)
+    if white_time is not None and black_time is not None:
+        _draw_compact_clocks(screen, flipped, white_time, black_time)
+
+
+def _draw_position(screen, board, flipped, selected_square, valid_moves,
+                   inspect_moves, hidden, last_move, font_coord):
     try:
         is_check = board.is_check()
         king_sq = board.king(board.turn) if is_check else None
@@ -914,31 +951,22 @@ def draw_board(screen, board, flipped=False, selected_square=None, valid_moves=N
     for square, piece in board.piece_map().items():
         if not piece:
             continue
-        if anim_piece and square == anim_piece[1]:
-            continue
-        if drag_piece is not None and square == drag_from_sq:
+        if square in hidden:
             continue
         draw_piece(screen, piece, sq_xy(square, flipped))
 
-    if anim_piece and anim_pos:
-        draw_piece(screen, anim_piece[0], anim_pos)
-    if drag_piece is not None and drag_pos is not None:
-        draw_piece(screen, drag_piece, drag_pos)
 
-    if brilliant_square is not None:
-        draw_brilliant_badge(screen, brilliant_square, flipped)
-
-    if white_time is not None and black_time is not None:
-        # Compact mode keeps the clocks in the margin outside the board.
-        margin = max(BOARD_X, WIDTH - BOARD_X - BOARD_SIZE)
-        x = BOARD_X + BOARD_SIZE + (margin - 112) // 2
-        if margin >= 112:
-            for i, side in enumerate((flipped, not flipped)):
-                rect = pygame.Rect(x, 62 if i == 0 else BOARD_SIZE - 58, 112, 48)
-                seconds = white_time if side else black_time
-                pygame.draw.rect(screen, lobby.CARD, rect, border_radius=10)
-                draw_fitted_text(screen, format_time(seconds), rect,
-                                 TIMER_RED if seconds < 20 else lobby.WHITE, 24)
+def _draw_compact_clocks(screen, flipped, white_time, black_time):
+    # Compact mode keeps the clocks in the margin outside the board.
+    margin = max(BOARD_X, WIDTH - BOARD_X - BOARD_SIZE)
+    x = BOARD_X + BOARD_SIZE + (margin - 112) // 2
+    if margin >= 112:
+        for i, side in enumerate((flipped, not flipped)):
+            rect = pygame.Rect(x, 62 if i == 0 else BOARD_SIZE - 58, 112, 48)
+            seconds = white_time if side else black_time
+            pygame.draw.rect(screen, lobby.CARD, rect, border_radius=10)
+            draw_fitted_text(screen, format_time(seconds), rect,
+                             TIMER_RED if seconds < 20 else lobby.WHITE, 24)
 
 
 def draw_piece(screen, piece, center, size=None):
@@ -1181,6 +1209,20 @@ def get_review_buttons():
 def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, paused,
                       autoplay, mouse_pos, message, message_color, player=True,
                       times=None, turn=True, start_ply=0):
+    if isinstance(screen, Viewport):
+        clocks = tuple((format_time(t), t < 20) for t in times) if times else None
+        dots = pygame.time.get_ticks() // 350 if game_state.endswith("THINKING") else None
+        hover = next((name for name, rect in get_play_buttons().items()
+                      if rect.collidepoint(mouse_pos)), None)
+        panel_key = (SIDEBAR_X, SIDEBAR_W, UI_SCALE, dict(opponent or {}), len(move_sans),
+               tuple(move_sans[-18:]), eval_score, game_state, paused, autoplay,
+               hover, abs(mouse_pos[0] - SIDEBAR_X) <= 7, message, message_color,
+               player, clocks, turn, start_ply, dots)
+        old, image = screen.sidebar_cache
+        if panel_key == old:
+            screen.blit(image, (SIDEBAR_X, 0))
+            draw_divider(screen, mouse_pos)
+            return
     bg_x = SIDEBAR_X
     cw = sidebar_content_width()
     inner_w = cw - 25
@@ -1271,6 +1313,11 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
     for idx, line in enumerate(lines):
         surf = font_msg.render(line, True, message_color)
         screen.blit(surf, (x0, 802 + idx * 21))
+    if isinstance(screen, Viewport):
+        region = screen.raw.get_rect()
+        region.x = round(SIDEBAR_X * UI_SCALE)
+        region.width = screen.raw.get_width() - region.x
+        screen.sidebar_cache = panel_key, screen.raw.subsurface(region).copy()
 
 
 def draw_review_sidebar(screen, review_board, move_sans, review_index, analysis_state,
@@ -1476,7 +1523,7 @@ def find_engine_path():
     return "stockfish"
 
 
-def create_display(fullscreen):
+def create_display(fullscreen, vsync=False):
     """Create native-resolution display and map logical UI onto it without bars."""
     if fullscreen:
         try:
@@ -1498,7 +1545,10 @@ def create_display(fullscreen):
         flags = 0
 
     raw = None
-    for kwargs in ({"flags": flags}, {}):
+    modes = [{"flags": flags}, {}]
+    if vsync:
+        modes.insert(0, {"flags": flags | pygame.SCALED, "vsync": 1})
+    for kwargs in modes:
         try:
             raw = pygame.display.set_mode(size, **kwargs)
             break
@@ -1547,7 +1597,7 @@ def main():
 
     pygame.mouse.get_pos = logical_mouse_pos
     is_fullscreen = True
-    screen = create_display(is_fullscreen)
+    screen = create_display(is_fullscreen, load_settings()["vsync"])
     clock = pygame.time.Clock()
     init_audio()
 
@@ -1618,8 +1668,18 @@ def apply_theme(settings):
     WHITE_SQ, BLACK_SQ = BOARD_THEMES[settings.get("board_theme", "jade")][1:]
 
 
+def frame_limit(settings):
+    limit = settings["fps_limit"]
+    if settings["vsync"] and not getattr(pygame.display, "is_vsync", lambda: False)():
+        # A software backend cannot synchronize swaps. Pace to the monitor instead.
+        hz = getattr(pygame.display, "get_current_refresh_rate", lambda: 60)() or 60
+        return min(limit or hz, hz)
+    return limit
+
+
 def run_session(screen, clock, engine, is_fullscreen):
     settings = load_settings()
+    limit = frame_limit(settings)
     apply_theme(settings)
     flip_board = bool(settings.get("flip_board", False))
     adaptive_elo = clamp_elo(settings.get("adaptive_elo", 500))
@@ -2057,6 +2117,7 @@ def run_session(screen, clock, engine, is_fullscreen):
 
     # ---- Frame loop ----
     while True:
+        frame_start = time.perf_counter()
         current_ticks = pygame.time.get_ticks()
         elapsed_seconds = max(0, current_ticks - last_tick) / 1000.0
         dt = min(0.1, elapsed_seconds)
@@ -2116,7 +2177,8 @@ def run_session(screen, clock, engine, is_fullscreen):
 
             if event.type == pygame.KEYDOWN and event.key == pygame.K_F11:
                 is_fullscreen = not is_fullscreen
-                screen = create_display(is_fullscreen)
+                screen = create_display(is_fullscreen, settings["vsync"])
+                limit = frame_limit(settings)
                 set_board_offset(sidebar_collapsed)
                 if settings_open:
                     settings_panel = SettingsPanel(settings_panel.values(), ((WIDTH - 820) // 2, 30, 820, 840))
@@ -2167,11 +2229,17 @@ def run_session(screen, clock, engine, is_fullscreen):
                     continue
                 action = settings_panel.handle_event(event)
                 if action == "save":
-                    saved = persist(settings_panel.changes())
+                    changes = settings_panel.changes()
+                    saved = persist(changes)
+                    if "vsync" in changes:
+                        screen = create_display(is_fullscreen, settings["vsync"])
+                    limit = frame_limit(settings)
                     orientation = settings["flip_board"]
                     apply_theme(settings)
                     settings_open = False
-                    if saved:
+                    if saved and settings["vsync"] and not getattr(pygame.display, "is_vsync", lambda: False)():
+                        toast("V-Sync недоступен. Используется лимит по частоте экрана", lobby.SUB, 4)
+                    elif saved:
                         toast("Настройки сохранены", (130, 235, 140), 2.0)
                 elif action == "cancel":
                     settings_open = False
@@ -3051,7 +3119,10 @@ def run_session(screen, clock, engine, is_fullscreen):
         elif active_msg and (app_state == "MENU" or sidebar_collapsed):
             draw_toast(screen, active_msg, toast_color, WIDTH // 2, 784)
         pygame.display.flip()
-        clock.tick()
+        if limit:
+            delay = 1 / limit - (time.perf_counter() - frame_start)
+            if delay > 0:
+                time.sleep(delay)
 
 
 def self_test():
