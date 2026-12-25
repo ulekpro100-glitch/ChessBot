@@ -47,7 +47,7 @@ def main():
             screen.blit(pygame.font.SysFont("arial", 18).render(error, True, (255, 150, 150)), (70, 740))
         pygame.transform.smoothscale(screen, window.get_size(), window)
         pygame.display.flip()
-        clock.tick(60)
+        clock.tick()
 
     pygame.quit()
     sys.exit(0)

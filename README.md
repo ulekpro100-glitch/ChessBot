@@ -11,15 +11,17 @@
 |---|---|
 | ![Соперники](docs/media/menu.png) | ![Партия](docs/media/game.png) |
 
+В версии 1.0.9 снят лимит FPS в игре, меню и настройках. Частота кадров зависит от производительности компьютера.
+
 ## Быстрый старт
 
-[Скачайте ChessBot v1.0.8](https://github.com/ulekpro100-glitch/ChessBot/releases/tag/v1.0.8) для своей системы или воспользуйтесь [установщиком](#установка). Во все три архива входит Stockfish 19.
+[Скачайте ChessBot v1.0.9](https://github.com/ulekpro100-glitch/ChessBot/releases/tag/v1.0.9) для своей системы или воспользуйтесь [установщиком](#установка). Во все три архива входит Stockfish 19.
 
 | Система | Архив | Как запустить после распаковки |
 |---|---|---|
-| Windows x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.8/ChessBot-v1.0.8-windows-x64.zip) | Откройте `ChessBot.exe`. Stockfish запускается без консоли. Python уже включён. |
-| Linux x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.8/ChessBot-v1.0.8-linux-x64.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
-| macOS Intel и Apple Silicon | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.8/ChessBot-v1.0.8-macos-universal.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
+| Windows x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.9/ChessBot-v1.0.9-windows-x64.zip) | Откройте `ChessBot.exe`. Stockfish запускается без консоли. Python уже включён. |
+| Linux x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.9/ChessBot-v1.0.9-linux-x64.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
+| macOS Intel и Apple Silicon | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.9/ChessBot-v1.0.9-macos-universal.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
 
 В Linux и macOS терминал можно закрыть после сообщения о запуске игры. При первом запуске для установки недостающих зависимостей требуется интернет. Если архиватор не сохранил атрибуты запуска, выполните `chmod +x start_game.sh stockfish` в распакованной папке. Для [запуска из исходников](#запуск-из-исходников) движок скачивается отдельно.
 

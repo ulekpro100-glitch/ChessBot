@@ -39,7 +39,7 @@ from ui_widgets import (
 )
 
 # --- Window / board geometry ---
-VERSION = "1.0.8"
+VERSION = "1.0.9"
 GAME_SIZE = 900
 BOARD_SIZE = 900
 SIDEBAR_X = BOARD_SIZE
@@ -51,7 +51,6 @@ SQ_SIZE = BOARD_SIZE // 8
 SIDEBAR_OX = 25
 BOARD_X = 0
 UI_SCALE = 1.0
-FPS = 60
 CTRL_MODS = pygame.KMOD_CTRL | pygame.KMOD_META
 
 
@@ -1611,7 +1610,7 @@ def engine_error_dialog(screen, clock):
                     return True
                 if cancel.collidepoint(event.pos):
                     return False
-        clock.tick(30)
+        clock.tick()
 
 
 def apply_theme(settings):
@@ -3052,7 +3051,7 @@ def run_session(screen, clock, engine, is_fullscreen):
         elif active_msg and (app_state == "MENU" or sidebar_collapsed):
             draw_toast(screen, active_msg, toast_color, WIDTH // 2, 784)
         pygame.display.flip()
-        clock.tick(30 if app_state in ("MENU", "POST_GAME") else FPS)
+        clock.tick()
 
 
 def self_test():
