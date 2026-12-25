@@ -1,0 +1,107 @@
+name: Assemble ChessBot 1.0.6 macos-universal
+on:
+  push:
+    branches: [build-106-macos-universal]
+permissions: {}
+jobs:
+  archive:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch public release sources
+        run: |
+          git -c core.autocrlf=false clone --depth 1 --branch v1.0.6 https://github.com/ulekpro100-glitch/ChessBot.git source
+          if ((git -C source rev-parse HEAD) -ne 'aa0dcf8d6f91ba9c0c934f5026439ced3c1ee067') { throw 'Unexpected revision' }
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.15.0'
+
+      - name: Assemble from verified Stockfish 19 and tagged files
+        working-directory: source
+        run: |
+          @'
+          from pathlib import Path
+          import zipfile, hashlib, struct, sys, shutil
+          root = Path.cwd()
+          out = Path("archives")
+          out.mkdir(exist_ok=True)
+          engines = {
+              "linux-x64": "0f83d24cc46d2c66c60f16001af5444873bc112b7d028594513426894c12da19",
+              "macos-universal": "8eed61129d1493c5d1f2fd9323f0c54c47ac49319911fbde18c6b9c87e8b13c5",
+              "windows-x64": "45bc8e4969147db9c2eb533810637994619bff0eacc81ccfd9854394901bcbd0"
+          }
+          modules="assets/mittens.png artwork.py bot.py game_rules.py lobby.py settings_app.py settings_store.py settings_ui.py ui_widgets.py requirements.txt start_game.sh".split()
+          docs=["README.md","Copying.txt","AUTHORS"]+["docs/media/"+x+".png" for x in "banner black brilliant collapsed game menu postgame review settings".split()]
+          sha=lambda b:hashlib.sha256(b).hexdigest()
+          def pe(data):
+              h=int.from_bytes(data[60:64],'little')
+              assert data[h:h+6]==b"PE\x00\x00\x64\x86"
+          def package(platform):
+              win=platform.startswith("windows")
+              prefix="ChessBot-v1.0.6-"+platform
+              old=prefix.replace("1.0.6","1.0.0")
+              eng="stockfish.exe" if win else "stockfish"
+              with zipfile.ZipFile(Path("../release105/previous")/(old+".zip")) as z:
+                  data=z.read(old+"/"+eng)
+              assert sha(data)==engines[platform]
+              if win: pe(data)
+              if platform.startswith("macos"):
+                  assert data[:8]==bytes.fromhex("cafebabe00000002")
+                  cpus=set()
+                  for i in [8,28]:
+                      arch,sub,offset,size,align=struct.unpack_from(">5I",data,i)
+                      assert offset+size<=len(data)
+                      assert data[offset:offset+4]==bytes.fromhex('cffaedfe')
+                      assert struct.unpack_from("<I",data,offset+4)[0]==arch
+                      cpus.add(arch)
+                  assert cpus=={0x1000007,0x100000C}
+              if platform.startswith("linux"):
+                  assert data[:6]==b"\x7fELF\x02\x01" and data[18:20]==b"\x3e\x00"
+              files={x:(root/x).read_bytes() for x in docs+([] if win else modules)}
+              if win:
+                  files["ChessBot.exe"]=Path("dist/ChessBot.exe").read_bytes()
+                  pe(files["ChessBot.exe"])
+              files[eng]=data
+              files["VERSION.txt"]=b"ChessBot PRO 1.0.6\nhttps://github.com/ulekpro100-glitch/ChessBot/tree/v1.0.6\nStockfish 19\nhttps://github.com/official-stockfish/Stockfish/tree/sf_19\n"
+              path=out/(prefix+".zip")
+              with zipfile.ZipFile(path,"w") as z:
+                  for name,body in files.items():
+                      entry=zipfile.ZipInfo(prefix+"/"+name, (2026,12,25,0,0,0))
+                      entry.create_system=3
+                      entry.external_attr=(0o100755 if name in (eng,"start_game.sh","ChessBot.exe") else 0o100644)<<16
+                      z.writestr(entry,body,compress_type=zipfile.ZIP_DEFLATED,compresslevel=5)
+              with zipfile.ZipFile(path) as z:
+                  assert len(z.infolist())==len(files)
+                  for name,body in files.items():
+                      assert z.read(prefix+"/"+name)==body
+                  if not win:
+                      assert (z.getinfo(prefix+"/start_game.sh").external_attr>>16)&0o111==0o111
+                      for name in modules:
+                          if name.endswith('.py'): compile(files[name],name,"exec")
+                  if win:
+                      z.extractall(Path("test"))
+              print(path, path.stat().st_size, sha(path.read_bytes()),flush=True)
+
+          import urllib.request, zlib
+          print(sys.version, zlib.ZLIB_RUNTIME_VERSION)
+          url = 'https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.0.0/'
+          old = "ChessBot-v1.0.0-"+sys.argv[1]+".zip"
+          folder=Path("../release105/previous")
+          folder.mkdir(parents=True,exist_ok=True)
+          urllib.request.urlretrieve(url+old, folder/old)
+          package(sys.argv[1])
+
+          '@ | Set-Content -Encoding utf8 bundle.py
+          python bundle.py macos-universal
+      - name: Upload matching package to the existing draft
+        working-directory: source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $file = 'archives/ChessBot-v1.0.6-macos-universal.zip'
+          if ((Get-FileHash $file).Hash -ne '8734f500698c9ccbc8aa801e7d0a60ef22524bdfd68678f558c0a5de020f1fab') { throw 'Unexpected SHA256' }
+          $draft = gh api repos/ulekpro100-glitch/ChessBot/releases/497267878 | ConvertFrom-Json
+          if (!$draft.draft -or $draft.tag_name -ne 'v1.0.6') { throw 'Wrong draft' }
+          gh release upload v1.0.6 $file --repo ulekpro100-glitch/ChessBot
