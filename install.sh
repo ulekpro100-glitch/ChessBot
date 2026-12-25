@@ -2,7 +2,7 @@
 set -euo pipefail
 
 REPO="ulekpro100-glitch/ChessBot"
-TAG="v1.1.1"
+TAG="v0.2.0"
 OS="$(uname -s)"
 ARCH="$(uname -m)"
 
@@ -12,14 +12,14 @@ case "$OS" in
             echo "Unsupported Linux architecture: $ARCH (only x86_64 is available)."
             exit 1
         fi
-        SHA256="353ab0fdb2f58b25f65c01fafee6b09a927f86317258e0a96dff167a4b795a51"
-        ASSET="ChessBot-v1.1.1-linux-x64.zip"
-        ROOT="ChessBot-v1.1.1-linux-x64"
+        SHA256="0a254c82a1257ed88b66d32722d1acf34fae1a2b5fc8b2fc1b315580e29d3693"
+        ASSET="ChessBot-v0.2.0-linux-x64.zip"
+        ROOT="ChessBot-v0.2.0-linux-x64"
         ;;
     Darwin)
-        SHA256="95d6d58a3a0d1aecec41c7da34cdaf28a93867297b4057d58ca8a5d5d5280257"
-        ASSET="ChessBot-v1.1.1-macos-universal.zip"
-        ROOT="ChessBot-v1.1.1-macos-universal"
+        SHA256="3ea3195ee9c8ce8dcd0e7976293be8585554e70c18090d44b876d8457b15deb7"
+        ASSET="ChessBot-v0.2.0-macos-universal.zip"
+        ROOT="ChessBot-v0.2.0-macos-universal"
         ;;
     *)
         echo "Unsupported OS: $OS"

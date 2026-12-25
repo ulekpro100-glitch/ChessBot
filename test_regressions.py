@@ -243,8 +243,13 @@ class DisplayTests(unittest.TestCase):
 class AppFlowTests(unittest.TestCase):
     def test_brilliant_survives_recapture_until_next_player_move(self):
         engine = Mock(options={})
+        def evaluated_reply(move):
+            result = chess.engine.PlayResult(chess.Move.from_uci(move), None)
+            result.info = {"score": chess.engine.PovScore(chess.engine.Cp(0), True)}
+            return result
+
         engine.play.side_effect = [
-            chess.engine.PlayResult(chess.Move.from_uci(move), None)
+            evaluated_reply(move)
             for move in ("e7e5", "b8c6", "c6e5", "d7d6")
         ]
         engine.analyse.return_value = {"score": chess.engine.PovScore(chess.engine.Cp(0), True)}
@@ -262,6 +267,8 @@ class AppFlowTests(unittest.TestCase):
             key(pygame.K_RETURN)
             yield
             for ply, move in enumerate(("e2e4", "d1h5", "h5e5", "g1f3"), start=1):
+                for _ in range(6):
+                    yield
                 for square in (move[:2], move[2:]):
                     xy = bot.sq_xy(chess.parse_square(square), False)
                     pos = tuple(round(v * bot.UI_SCALE) for v in xy)

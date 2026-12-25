@@ -17,13 +17,13 @@
 
 ## Быстрый старт
 
-[Скачайте ChessBot v1.1.1](https://github.com/ulekpro100-glitch/ChessBot/releases/tag/v1.1.1) для своей системы или воспользуйтесь [установщиком](#установка). Во все три архива входит Stockfish 19.
+[Скачайте ChessBot v0.2.0](https://github.com/ulekpro100-glitch/ChessBot/releases/tag/v0.2.0) для своей системы или воспользуйтесь [установщиком](#установка). Во все три архива входит Stockfish 19.
 
 | Система | Архив | Как запустить после распаковки |
 |---|---|---|
-| Windows x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.1.1/ChessBot-v1.1.1-windows-x64.zip) | Откройте `ChessBot.exe`. Stockfish запускается без консоли. Python уже включён. |
-| Linux x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.1.1/ChessBot-v1.1.1-linux-x64.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
-| macOS Intel и Apple Silicon | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v1.1.1/ChessBot-v1.1.1-macos-universal.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
+| Windows x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v0.2.0/ChessBot-v0.2.0-windows-x64.zip) | Откройте `ChessBot.exe`. Stockfish запускается без консоли. Python уже включён. |
+| Linux x64 | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v0.2.0/ChessBot-v0.2.0-linux-x64.zip) | В терминале запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
+| macOS Intel и Apple Silicon | [Скачать ZIP](https://github.com/ulekpro100-glitch/ChessBot/releases/download/v0.2.0/ChessBot-v0.2.0-macos-universal.zip) | Откройте `Start ChessBot.command` или запустите `./start_game.sh`. Нужен Python 3.10+ с venv и pip. |
 
 В Linux и macOS терминал можно закрыть после сообщения о запуске игры. При первом запуске для установки недостающих зависимостей требуется интернет. Если архиватор не сохранил атрибуты запуска, выполните `chmod +x start_game.sh stockfish` в распакованной папке. Для [запуска из исходников](#запуск-из-исходников) движок скачивается отдельно.
 
@@ -38,7 +38,7 @@
 **Windows** — PowerShell, Python не нужен:
 
 ```powershell
-irm https://raw.githubusercontent.com/ulekpro100-glitch/ChessBot/master/install.ps1 | iex
+irm https://raw.githubusercontent.com/ulekpro100-glitch/ChessBot/main/install.ps1 | iex
 ```
 
 Игра установится в `%LOCALAPPDATA%\ChessBot`, на рабочем столе появится ярлык `ChessBot`.
@@ -46,7 +46,7 @@ irm https://raw.githubusercontent.com/ulekpro100-glitch/ChessBot/master/install.
 **Linux / macOS** — терминал, нужен Python 3.10+:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ulekpro100-glitch/ChessBot/master/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/ulekpro100-glitch/ChessBot/main/install.sh | bash
 ```
 
 Игра установится в `~/.local/share/ChessBot`, появится команда `chessbot`. Зависимости ставятся автоматически в `.venv` внутри папки игры.
@@ -129,7 +129,9 @@ make -j build ARCH=x86-64-modern
 - `artwork.py` — портреты соперников и векторные шахматные фигуры. Портрет Mittens хранится в `assets/mittens.png`.
 - `game_rules.py` — результаты, история, фильтр повторений и лимиты движка.
 - `lobby.py` — настройка новой партии и подтверждения.
-- `bot.py` — интерфейс и логика игры.
+- `bot.py` — сессия и четыре состояния (меню, игра, разбор, итог партии).
+- `engine_tools.py` — настройка Stockfish и выбор ошибок из четырёх худших продолжений по быстрой оценке.
+- `move_quality.py` — проверка жертв. Для «!!» нужна оценка после хода не хуже −0,50 пешки для ходившей стороны и потеря не более 0,50. В разборе ход также должен совпадать с лучшим вариантом движка.
 - `settings_store.py` — настройки и `opponents.json`.
 - `settings_ui.py`, `ui_widgets.py` — панель настроек и UI-элементы.
 - `settings_app.py` — отдельное окно настроек.
@@ -152,3 +154,10 @@ python -m unittest -v
 ## Лицензия
 
 Проект использует Stockfish (GNU GPL v3, см. `Copying.txt`). Исходники движка в `src/` распространяются на тех же условиях.
+
+
+## ChessBot PRO v0.2.0
+
+Автоигра использует силу, глубину и вероятность ошибки выбранного соперника. Время на ход ограничено настройкой автоигры. Stockfish использует до четырёх потоков и 128 МиБ хеша. Если рядом с игрой нет движка, программа ищет Stockfish в PATH.
+
+Команда `python -m unittest discover` запускает тесты. Для проверки с движком без открытия окна выполните `python bot.py --self-test`.

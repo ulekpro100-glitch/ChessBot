@@ -54,7 +54,7 @@ for pair in $PAIRS; do
     expected_compiler=${pair##*:}
     (
         compiler_out=$("$SDE_EXE" "-$cpu" -- "$STOCKFISH_EXE" compiler 2>&1 || true)
-        bench_out=$("$SDE_EXE" "-$cpu" -- "$STOCKFISH_EXE" bench 2>&1 >/dev/null || true)
+        bench_out=$("$SDE_EXE" "-$cpu" -- "$STOCKFISH_EXE" bench 2>&1 || true)
         actual_compiler=$(printf '%s\n' "$compiler_out" | awk -F: '/Compilation architecture/ {
             sub(/^[[:space:]]+/, "", $2); sub(/[[:space:]]+$/, "", $2); print $2; exit
         }')

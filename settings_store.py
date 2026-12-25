@@ -6,6 +6,8 @@ import tempfile
 import os
 import sys
 
+__version__ = "0.2.0"
+
 if getattr(sys, "frozen", False):
     BASE_DIR = os.path.dirname(os.path.abspath(sys.executable))
 else:
