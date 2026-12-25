@@ -20,6 +20,7 @@ import pygame
 
 from settings_store import (
     BASE_DIR,
+    MITTENS,
     adaptive_stats,
     custom_opponent,
     load_opponents,
@@ -37,7 +38,7 @@ from ui_widgets import (
 )
 
 # --- Window / board geometry ---
-VERSION = "1.0.5"
+VERSION = "1.0.6"
 GAME_SIZE = 900
 BOARD_SIZE = 900
 SIDEBAR_X = BOARD_SIZE
@@ -1189,7 +1190,7 @@ def draw_play_sidebar(screen, opponent, move_sans, eval_score, game_state, pause
 
     name = lobby.opponent_name(opponent) if opponent else "Бот"
     key = artwork.identity(opponent) if opponent else "custom"
-    artwork.blit_svg(screen, artwork.badge(key), (x0, 10, 48, 48))
+    artwork.draw_portrait(screen, key, (x0, 10, 48, 48))
     draw_fitted_text(screen, name, (x0 + 51, 5, cw - 79, 32), lobby.WHITE, 22, align="left")
     if opponent:
         draw_fitted_text(screen, lobby.rating(opponent), (x0 + 51, 33, cw - 65, 24),
@@ -3051,7 +3052,7 @@ def self_test():
     try:
         display = pygame.display.set_mode((1250, 900))
         settings = load_settings()
-        draw_menu(display, load_opponents(), settings, 0, (0, 0))
+        draw_menu(display, [MITTENS], settings, 0, (0, 0))
         SettingsPanel(settings, (215, 30, 820, 840)).draw(display)
         board = chess.Board()
         with chess.engine.SimpleEngine.popen_uci(find_engine_path(), timeout=8) as engine:

@@ -1,4 +1,5 @@
-"""Original vector artwork. Rasterize once per display size, without asset files."""
+"""Chess pieces and opponent portraits cached at display resolution."""
+from pathlib import Path
 from functools import lru_cache
 from io import BytesIO
 
@@ -17,7 +18,7 @@ STYLES = {
     "Wolf Pack": ("wolf", "#92b6d2", "#495e7d", "#9fddff", "#2b4662"),
     "Little Tiger": ("tiger", "#ffad43", "#663938", "#ffc368", "#523936"),
     "Bear Boss": ("bear", "#bf8056", "#774338", "#f5b88b", "#4b3337"),
-    "Mittens": ("crown", "#4c506d", "#262840", "#ffd77a", "#504435"),
+    "Mittens": ("tabby", "#dda877", "#ba7648", "#ffda99", "#644844"),
     "adaptive": ("robot", "#c0adff", "#8067cc", "#c7a6ff", "#403959"),
     "custom": ("robot", "#7fe8cf", "#4b9e99", "#7ff6db", "#254448"),
 }
@@ -92,9 +93,6 @@ def portrait(key):
         result += mirror(path("M14 48L25 52L13 56L24 62L15 63Z", dark))
     if kind == "dog":
         result += oval(33, 49, 14, 17, dark)
-    if kind == "crown":
-        result += path("M29 29L25 10L41 18L50 5L59 18L75 10L71 29Z", accent, "#ad7134", 1.5)
-        result += oval(50, 20, 4, 4, "#ee7166")
     if kind in ("bear", "dog", "bunny"):
         result += oval(50, 68, 20, 15, CREAM)
     else:
@@ -102,9 +100,8 @@ def portrait(key):
     if kind == "marmalade":
         result += mirror(path("M26 52Q33 61 40 52", "none", INK, 3.2))
     else:
-        eye = "#a0fff0" if kind == "crown" else INK
-        result += mirror(oval(33, 52, 4.7, 6, eye) + oval(31.5, 50, 1.6, 1.6, "white"))
-    if kind in ("wolf", "fox", "crown", "bear"):
+        result += mirror(oval(33, 52, 4.7, 6, INK) + oval(31.5, 50, 1.6, 1.6, "white"))
+    if kind in ("wolf", "fox", "bear"):
         result += mirror(path("M25 40L40 45", "none", INK, 3))
     if kind in ("marmalade", "bunny", "dog"):
         result += mirror(oval(27, 63, 5, 2.7, "#f08d82"))
@@ -112,7 +109,7 @@ def portrait(key):
         result += oval(50, 75, 4, 6, "#e96774")
     result += path("M44 62Q50 59 56 62L50 68Z", INK)
     result += path("M50 66V69Q46 75 41 70M50 69Q54 75 59 70", "none", INK, 2.1)
-    if kind in ("marmalade", "cat", "tiger", "crown"):
+    if kind in ("marmalade", "cat", "tiger"):
         result += mirror(path("M27 67L8 64M27 70L10 75", "none", INK, 1.7))
     return result
 
@@ -134,7 +131,7 @@ def blit_svg(surface, body, rect, view=(100, 100)):
 @lru_cache(maxsize=32)
 def badge(key):
     bg = STYLES[key][-1]
-    return oval(50, 50, 50, 50, bg) + portrait(key)
+    return oval(50, 50, 50, 50, bg) + ("" if key == "Mittens" else portrait(key))
 
 
 @lru_cache(maxsize=32)
@@ -158,9 +155,68 @@ def landscape(key):
                 x1 = 170 + col * (34 + row * 6)
                 x2 = 170 + col * (40 + row * 6)
                 result += path(f"M{x1} {top}h{34 + row*6}L{x2+40+row*6} {bottom}H{x2}Z", "#28354b")
+    if key == "Mittens":
+        return result
     result += oval(170, 194, 75, 10, "#101929")
     result += '<g transform="translate(72 15) scale(1.96)">' + portrait(key) + '</g>'
     return result
+
+
+@lru_cache(maxsize=1)
+def _tabby():
+    # Clip the original portrait to the kitten's outline so the same sky
+    # and chessboard remain visible behind every opponent.
+    source = pygame.image.load(str(Path(__file__).with_name("assets") / "mittens.png"))
+    cutout = pygame.Surface(source.get_size(), pygame.SRCALPHA)
+    outline = [
+        (50, 48), (52, 31), (56, 23), (61, 21), (71, 25), (86, 36),
+        (108, 62), (120, 57), (132, 58), (134, 54), (139, 66), (139, 51),
+        (155, 52), (155, 57), (161, 54), (164, 64), (168, 56), (169, 62),
+        (173, 57), (184, 57), (195, 62), (215, 39), (234, 24), (244, 21),
+        (249, 24), (253, 34), (254, 53), (251, 89), (246, 115), (249, 128),
+        (247, 140), (241, 145), (246, 146), (241, 156), (239, 154),
+        (239, 169), (233, 168), (237, 172), (232, 193), (226, 201),
+        (205, 217), (218, 237), (213, 236), (224, 246), (220, 247),
+        (228, 258), (232, 275), (233, 297), (231, 333), (69, 333),
+        (66, 297), (67, 270), (73, 249), (79, 247), (76, 244), (83, 242),
+        (80, 238), (98, 217), (78, 203), (71, 194), (63, 162), (68, 160),
+        (62, 158), (59, 152), (63, 151), (56, 143), (62, 142), (54, 135),
+        (55, 123), (58, 114), (53, 89),
+    ]
+    pygame.draw.polygon(cutout, "white", outline)
+    cutout.blit(source, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    return cutout
+
+
+@lru_cache(maxsize=32)
+def _tabby_portrait(width, height, large):
+    key = "Mittens"
+    view = (340, 238) if large else (100, 100)
+    background = landscape(key) if large else badge(key)
+    image = raster(background, *view, width, height).copy()
+    if large:
+        w = round(height * 304 / 334)
+        kitten = pygame.transform.smoothscale(_tabby(), (w, height))
+        image.blit(kitten, ((width - w) // 2, 0))
+    else:
+        face = _tabby().subsurface((18, 8, 268, 268))
+        image.blit(pygame.transform.smoothscale(face, (width, height)), (0, 0))
+        # Clip the chest to the curved bottom of the badge, leaving ears free.
+        mask = pygame.Surface((width, height), pygame.SRCALPHA)
+        pygame.draw.ellipse(mask, "white", mask.get_rect())
+        pygame.draw.rect(mask, "white", (0, 0, width, height // 2))
+        image.blit(mask, (0, 0), special_flags=pygame.BLEND_RGBA_MULT)
+    return image
+
+
+def draw_portrait(screen, key, rect, *, large=False):
+    if key == "Mittens":
+        w, h = (round(value * ui_widgets.FONT_SCALE) for value in rect[2:])
+        screen.blit(_tabby_portrait(w, h, large), rect[:2])
+    elif large:
+        blit_svg(screen, landscape(key), rect, (340, 238))
+    else:
+        blit_svg(screen, badge(key), rect)
 
 
 # Silhouettes share a baseline and outline so both sets read on every board.

@@ -80,11 +80,11 @@
         "time": 0.3
     },
     {
-        "elo": 9999,
+        "elo": 1,
         "name": "Mittens",
         "blunder": 0.0,
         "skill": 20,
-        "depth": 20,
+        "depth": 100,
         "time": 2.0
     },
     {

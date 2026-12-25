@@ -1,7 +1,7 @@
 """Game setup and confirmation dialogs. Rectangles double as hit targets."""
 import pygame
 
-from artwork import badge, blit_svg, identity, landscape, path
+from artwork import blit_svg, draw_portrait, identity, path
 
 from settings_store import custom_opponent
 from ui_widgets import draw_button, draw_fitted_text, get_font, piece_font
@@ -66,7 +66,7 @@ def draw_setup(screen, opponents, settings, time_idx, mouse, times, selected, pl
     panel = pygame.Rect(left, 112, 372, 710)
     pygame.draw.rect(screen, PANEL, panel, border_radius=23)
     pygame.draw.rect(screen, EDGE, panel, 1, border_radius=23)
-    blit_svg(screen, landscape(identity(current)), (left + 16, 128, 340, 238), (340, 238))
+    draw_portrait(screen, identity(current), (left + 16, 128, 340, 238), large=True)
     draw_fitted_text(screen, opponent_name(current), (left + 12, 380, 348, 44), WHITE, 30)
     draw_fitted_text(screen, rating(current), (left + 12, 430, 348, 28), MINT, 18)
     pygame.draw.line(screen, EDGE, (left + 25, 478), (left + 347, 478))
@@ -102,7 +102,7 @@ def draw_setup(screen, opponents, settings, time_idx, mouse, times, selected, pl
         cards.append((rect, opp))
         active = selected == page * PAGE + i
         tile(screen, rect, mouse, active)
-        blit_svg(screen, badge(identity(opp)), (rect.x + 12, rect.y + 13, 56, 56))
+        draw_portrait(screen, identity(opp), (rect.x + 12, rect.y + 13, 56, 56))
         color = MINT if active else (204, 174, 255) if opp.get("is_adaptive") else SUB
         draw_fitted_text(screen, opponent_name(opp), (rect.x + 71, rect.y + 12, 158, 30),
                          WHITE, 18, align="left")
@@ -115,7 +115,7 @@ def draw_setup(screen, opponents, settings, time_idx, mouse, times, selected, pl
 
     rect = pygame.Rect(right, 539, 740, 59)
     tile(screen, rect, mouse, selected == len(opponents))
-    blit_svg(screen, badge("custom"), (right + 21, 549, 39, 39))
+    draw_portrait(screen, "custom", (right + 21, 549, 39, 39))
     label(screen, "Свой уровень", right + 80, 556, 18, WHITE, True)
     draw_fitted_text(screen, rating(custom), (right + 207, 539, 521, 59), SUB, 16, align="right")
     cards.append((rect, custom))

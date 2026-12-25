@@ -29,6 +29,9 @@ DEFAULT_SETTINGS = {
     "custom_blunder": 10,
 }
 
+# The displayed rating is independent of Stockfish's search limits.
+MITTENS = {"elo": 1, "name": "Mittens", "blunder": 0.0, "skill": 20, "depth": 100, "time": 2.0}
+
 DEFAULT_OPPONENTS = [
     {"elo": 100, "name": "Sleepy Kitten", "blunder": 0.80, "skill": 0, "depth": 1, "time": 0.01},
     {"elo": 200, "name": "Curious Puppy", "blunder": 0.70, "skill": 0, "depth": 1, "time": 0.05},
@@ -40,7 +43,7 @@ DEFAULT_OPPONENTS = [
     {"elo": 800, "name": "Wolf Pack", "blunder": 0.15, "skill": 4, "depth": 5, "time": 0.2},
     {"elo": 900, "name": "Little Tiger", "blunder": 0.10, "skill": 5, "depth": 5, "time": 0.25},
     {"elo": 1000, "name": "Bear Boss", "blunder": 0.05, "skill": 6, "depth": 6, "time": 0.3},
-    {"elo": 9999, "name": "Mittens", "blunder": 0.00, "skill": 20, "depth": 20, "time": 2.0},
+    MITTENS.copy(),
     {"elo": 500, "name": "Адаптивный (500 ELO)", "blunder": 0.40, "skill": 1, "depth": 2, "time": 0.15, "is_adaptive": True},
 ]
 
@@ -138,6 +141,11 @@ def load_opponents(path=OPPONENTS_FILE):
         data = _read(path)
         if isinstance(data, list):
             valid = [opp for opp in data if valid_opponent(opp)]
+            # Older installers preserve the player's opponents.json. Only
+            # upgrade the old built-in entry, leaving custom bots intact.
+            for opp in valid:
+                if opp["name"] == "Mittens" and opp["elo"] == 9999 and not opp.get("is_adaptive"):
+                    opp.update(MITTENS)
             if valid:
                 return valid
         if not os.path.exists(path):

@@ -84,6 +84,19 @@ class RuleTests(unittest.TestCase):
         self.assertEqual(kwargs["options"], {"Skill Level": 7})
         self.assertEqual(len(kwargs["root_moves"]), 20)
 
+    def test_mittens_rating_does_not_limit_stockfish(self):
+        engine = Mock(options={"Skill Level": 0, "UCI_LimitStrength": False})
+        engine.play.return_value = chess.engine.PlayResult(chess.Move.from_uci("e2e4"), None)
+        opp = next(o for o in storage.DEFAULT_OPPONENTS if o["name"] == "Mittens")
+        self.assertEqual(bot.lobby.rating(opp), "1 Elo")
+        self.assertEqual(opp["blunder"], 0)
+        with patch.dict(bot.bot_result, gen=123), patch.object(bot.random, "random", return_value=0):
+            bot.background_think(chess.Board(), engine, opp, 123, storage.DEFAULT_SETTINGS)
+            self.assertEqual(bot.bot_result["move"].uci(), "e2e4")
+        args, kwargs = engine.play.call_args
+        self.assertEqual(kwargs["options"], {"Skill Level": 20})
+        self.assertEqual((args[1].depth, args[1].time), (100, 2.0))
+
     def test_analysis_failure_is_not_perfect_accuracy(self):
         engine = Mock(options={})
         engine.analyse.side_effect = chess.engine.EngineError("test")
@@ -111,6 +124,16 @@ class RuleTests(unittest.TestCase):
 
 
 class StorageTests(unittest.TestCase):
+    def test_legacy_mittens_does_not_overwrite_user_file(self):
+        old = dict(storage.MITTENS, elo=9999, depth=20)
+        custom = dict(old, name="Other")
+        with tempfile.TemporaryDirectory() as d:
+            path = Path(d) / "opponents.json"
+            original = json.dumps([custom, old])
+            path.write_text(original)
+            self.assertEqual(storage.load_opponents(path), [custom, storage.MITTENS])
+            self.assertEqual(path.read_text(), original)
+
     def test_bad_settings(self):
         data = storage.normalize(dict(adaptive_elo="x", flip_board="false",
                                       custom_time=float("nan"), custom_skill=99, extra=7))
@@ -150,6 +173,13 @@ class DisplayTests(unittest.TestCase):
                             self.assertEqual(bot.xy_sq(*bot.sq_xy(sq, flipped), flipped), sq)
         finally:
             bot.set_layout(1250, 1)
+
+    def test_mittens_portrait_at_both_sizes(self):
+        for w, h, large in [(48, 48, False), (56, 56, False), (340, 238, True)]:
+            screen = pygame.Surface((w, h), pygame.SRCALPHA)
+            bot.artwork.draw_portrait(screen, "Mittens", (0, 0, w, h), large=large)
+            self.assertEqual(screen.get_at((0, 0)).a, 0)
+            self.assertGreater(screen.get_at((w // 2, h // 2)).r, 180)
 
     def test_large_menu(self):
         pygame.init()
