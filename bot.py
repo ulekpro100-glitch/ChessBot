@@ -40,7 +40,7 @@ from ui_widgets import (
 )
 
 # --- Window / board geometry ---
-VERSION = "1.1.0"
+VERSION = "1.1.1"
 GAME_SIZE = 900
 BOARD_SIZE = 900
 SIDEBAR_X = BOARD_SIZE
