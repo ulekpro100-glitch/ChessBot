@@ -31,6 +31,14 @@ TOGGLE_SPECS = [
 ]
 
 
+def monitor_hz():
+    try:
+        hz = pygame.display.get_current_refresh_rate()
+        return hz if hz > 0 else 60
+    except (AttributeError, pygame.error):
+        return 60
+
+
 class SettingsPanel:
     def __init__(self, settings, rect):
         self.rect = pygame.Rect(rect)
@@ -64,7 +72,8 @@ class SettingsPanel:
                                         toggle_w, 60)
                        for key, item in zip(BOARD_THEMES, self.toggles)}
         self.settings.setdefault("vsync", False)
-        self.fps_text = str(settings.get("fps_limit", 0))
+        self.manual_fps = settings.get("fps_limit", 0)
+        self.fps_text = str(monitor_hz() if self.settings["vsync"] else self.manual_fps)
         self.focused = self.replace = False
         self.sync_rect = pygame.Rect(inner_x, toggle_y + 64, toggle_w, 46)
         self.fps_rect = pygame.Rect(self.rect.right - 134, toggle_y + 64, 102, 46)
@@ -90,7 +99,8 @@ class SettingsPanel:
 
     def values(self):
         result = dict(self.settings)
-        result["fps_limit"] = int(self.fps_text or "0")
+        # The monitor rate is a live readout, not a second software limiter.
+        result["fps_limit"] = self.manual_fps if result["vsync"] else int(self.fps_text or "0")
         result.update({key: (slider.val if slider.is_float else int(round(slider.val)))
                        for key, slider in self.sliders.items()})
         for toggle in self.toggles:
@@ -107,9 +117,11 @@ class SettingsPanel:
             elif event.key == pygame.K_a and event.mod & (pygame.KMOD_CTRL | pygame.KMOD_META):
                 self.replace = True
             elif event.key in (pygame.K_BACKSPACE, pygame.K_DELETE):
+                self.settings["vsync"] = False
                 self.fps_text = "" if self.replace or event.key == pygame.K_DELETE else self.fps_text[:-1]
                 self.replace = False
             elif event.unicode and event.unicode in "0123456789":
+                self.settings["vsync"] = False
                 value = "" if self.replace or self.fps_text == "0" else self.fps_text
                 self.fps_text = (value + event.unicode)[:3]
                 self.replace = False
@@ -117,6 +129,11 @@ class SettingsPanel:
         if event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
             self.focused = self.replace = self.fps_rect.collidepoint(event.pos)
             if self.sync_rect.collidepoint(event.pos):
+                if self.settings["vsync"]:
+                    self.fps_text = str(self.manual_fps)
+                else:
+                    self.manual_fps = int(self.fps_text or "0")
+                    self.fps_text = str(monitor_hz())
                 self.settings["vsync"] = not self.settings["vsync"]
                 return None
             for key, rect in self.themes.items():
@@ -174,7 +191,7 @@ class SettingsPanel:
         draw_button(surface, self.sync_rect, "V-Sync  ·  " + ("ВКЛ" if sync else "ВЫКЛ"),
                     (30, 104, 94) if sync else (33, 46, 61), (45, 80, 90),
                     mouse_pos, max_size=17, selected=sync)
-        label = "Лимит FPS    ·    0 — без ограничения"
+        label = "Лимит FPS    ·    по частоте экрана" if sync else "Лимит FPS    ·    0 — без ограничения"
         surface.blit(font_label.render(label, True, (205, 221, 235)),
                      (self.sync_rect.right + 24, self.fps_rect.y + 12))
         r = self.fps_rect

@@ -139,24 +139,35 @@ class RuleTests(unittest.TestCase):
 
 
 class StorageTests(unittest.TestCase):
-    def test_video_settings(self):
+    @patch.object(pygame.display, "get_current_refresh_rate", return_value=165, create=True)
+    def test_video_settings(self, refresh):
         panel = bot.SettingsPanel(storage.DEFAULT_SETTINGS, (0, 0, 820, 840))
         for rect in (panel.sync_rect, panel.fps_rect):
             panel.handle_event(pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=rect.center))
+            self.assertTrue(panel.values()["vsync"])
+            self.assertEqual(panel.fps_text, "165")
         for c in "144":
             panel.handle_event(pygame.event.Event(pygame.KEYDOWN, key=ord(c), unicode=c))
         with tempfile.TemporaryDirectory() as d:
             path = Path(d) / "settings.json"
             storage.save_settings(panel.changes(), path)
             settings = storage.load_settings(path)
-        self.assertTrue(settings["vsync"])
+        self.assertFalse(settings["vsync"])
         self.assertEqual(settings["fps_limit"], 144)
         with patch.object(pygame.display, "is_vsync", return_value=False, create=True), \
              patch.object(pygame.display, "get_current_refresh_rate", return_value=75, create=True):
-            self.assertEqual(bot.frame_limit(settings), 75)
+            self.assertEqual(bot.frame_limit(settings), 144)
             self.assertEqual(bot.frame_limit(dict(settings, vsync=False)), 144)
             self.assertEqual(bot.frame_limit(storage.DEFAULT_SETTINGS), 0)
             self.assertEqual(bot.frame_limit(dict(settings, fps_limit=30)), 30)
+            click = pygame.event.Event(pygame.MOUSEBUTTONDOWN, button=1, pos=panel.sync_rect.center)
+            panel.handle_event(click)
+            self.assertEqual(panel.fps_text, "75")
+            self.assertEqual(bot.frame_limit(panel.values()), 75)
+            restored = bot.SettingsPanel(panel.values(), panel.rect)
+            self.assertEqual(restored.fps_text, "75")
+            restored.handle_event(click)
+            self.assertEqual(restored.fps_text, "144")
 
     def test_legacy_mittens_does_not_overwrite_user_file(self):
         old = dict(storage.MITTENS, elo=9999, depth=20)

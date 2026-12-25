@@ -29,7 +29,7 @@ from settings_store import (
     load_settings,
     save_settings,
 )
-from settings_ui import SettingsPanel, BOARD_THEMES
+from settings_ui import SettingsPanel, BOARD_THEMES, monitor_hz
 from ui_widgets import (
     ScaledText,
     draw_button,
@@ -40,7 +40,7 @@ from ui_widgets import (
 )
 
 # --- Window / board geometry ---
-VERSION = "1.0.10"
+VERSION = "1.1.0"
 GAME_SIZE = 900
 BOARD_SIZE = 900
 SIDEBAR_X = BOARD_SIZE
@@ -1669,12 +1669,9 @@ def apply_theme(settings):
 
 
 def frame_limit(settings):
-    limit = settings["fps_limit"]
-    if settings["vsync"] and not getattr(pygame.display, "is_vsync", lambda: False)():
-        # A software backend cannot synchronize swaps. Pace to the monitor instead.
-        hz = getattr(pygame.display, "get_current_refresh_rate", lambda: 60)() or 60
-        return min(limit or hz, hz)
-    return limit
+    if not settings["vsync"]:
+        return settings["fps_limit"]
+    return 0 if getattr(pygame.display, "is_vsync", lambda: False)() else monitor_hz()
 
 
 def run_session(screen, clock, engine, is_fullscreen):
