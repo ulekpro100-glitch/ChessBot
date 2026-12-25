@@ -10,6 +10,7 @@ const side = host ? 'w' : 'b'
 const ticket = sessionStorage.getItem(key + ':ticket') || token()
 let game = new Chess(), selected, local = false, connected = false
 let peer, link, timeout, guest, resigned, request, round = 0
+let retryTimer, attempts=0
 const flipped = !!room && !host
 const name = color => color === 'w' ? 'Белые' : 'Чёрные'
 const ended = () => resigned || game.isGameOver()
@@ -129,6 +130,7 @@ function act(msg) {
 }
 function offline(message) {
   clearTimeout(timeout)
+  clearTimeout(retryTimer)
   connected=false
   selected=null
   $('promotion').close()
@@ -136,14 +138,26 @@ function offline(message) {
   $('retry').hidden=false
   render()
 }
+function recover(message) {
+  if (connected) return
+  offline(message)
+  if (attempts >= 4) return
+  const seconds = [2,3,5,8][attempts++]
+  $('state').textContent += ' Повтор через '+seconds+' с.'
+  retryTimer=setTimeout(connect, seconds*1000)
+}
 function attach(conn) {
+  const owner=peer
   conn.on('open',()=>{
+    if (peer!==owner) return conn.close()
     if (host && (link?.open || guest && conn.metadata?.ticket!==guest || !conn.metadata?.ticket)) {
       conn.send({busy:true})
       return
     }
     link=conn
     if (host) {
+      clearTimeout(retryTimer)
+      attempts=0
       guest=conn.metadata.ticket
       connected=true
       $('invite').hidden=true
@@ -154,9 +168,15 @@ function attach(conn) {
   conn.on('data',msg=>{
     if (conn!==link) return
     if (host) return apply(msg,'b')
-    if (msg.busy) return offline('В комнате уже два игрока')
+    if (msg.busy) {
+      link=null
+      conn.close()
+      return offline('Место занято. Вернитесь в исходную вкладку или попросите новую ссылку.')
+    }
     try { restore(msg) } catch {return offline('Ошибка синхронизации')}
     clearTimeout(timeout)
+    clearTimeout(retryTimer)
+    attempts=0
     connected=true
     $('retry').hidden=true
     render()
@@ -164,7 +184,11 @@ function attach(conn) {
   const lost=()=>{
     if (conn!==link) return
     link=null
-    offline(host?'Друг отключился. Ждём возвращения…':'Связь прервалась')
+    if (host && !peer.disconnected) offline('Друг отключился. Ждём возвращения…')
+    else {
+      connected=false
+      recover('Связь прервалась.')
+    }
   }
   conn.on('close',lost)
   conn.on('error',lost)
@@ -178,30 +202,65 @@ function start() {
     guest=saved.guest
     restore(saved)
   }
-  timeout=setTimeout(()=>offline('Нет соединения. Проверьте сеть.'),20000)
-  peer=new Peer(host?'chessbot-'+room:undefined,{secure:true})
-  peer.on('open',()=>{
+  connect()
+}
+function connect() {
+  clearTimeout(timeout)
+  clearTimeout(retryTimer)
+  const previous=peer
+  peer=link=null
+  previous?.destroy()
+  $('retry').hidden=true
+  $('invite').hidden=true
+  $('state').textContent='Подключение…'
+  const current=new Peer(host?'chessbot-'+room:undefined,{secure:true})
+  peer=current
+  timeout=setTimeout(()=>recover('Сервер связи не отвечает. Проверьте сеть.'),15000)
+  current.on('open',()=>{
+    if (current!==peer) return
+    clearTimeout(timeout)
+    clearTimeout(retryTimer)
     if (host) {
-      clearTimeout(timeout)
+      attempts=0
       $('invite').hidden=false
       $('url').value=location.href
       $('state').textContent='Ждём друга'
-    } else attach(peer.connect('chessbot-'+room,{reliable:true,metadata:{ticket}}))
+    } else {
+      $('state').textContent='Ищем создателя комнаты…'
+      timeout=setTimeout(()=>recover('Браузеры не соединились. Попробуйте другую сеть или отключите VPN.'),18000)
+      attach(current.connect('chessbot-'+room,{reliable:true,metadata:{ticket}}))
+    }
   })
-  peer.on('connection',conn=>host?attach(conn):conn.close())
-  peer.on('error',()=>{if (!connected) offline('Комната недоступна. Проверьте ссылку и сеть.')})
+  current.on('connection',conn=>host && current===peer?attach(conn):conn.close())
+  current.on('disconnected',()=>{
+    if (current!==peer || connected) return
+    $('invite').hidden=true
+    recover('Потеряна связь с сервером.')
+  })
+  current.on('error',error=>{
+    if (current!==peer || connected) return
+    const messages={
+      'peer-unavailable':'Создатель не в сети. Попросите его открыть исходную вкладку или прислать новую ссылку.',
+      'unavailable-id':'Комната открыта в другой вкладке. Проверьте её.',
+      'webrtc':'Браузеры не соединились. Попробуйте другую сеть.',
+      'network':'Потеряна связь с сервером.'
+    }
+    recover(messages[error.type] || 'Ошибка связи с PeerJS ('+error.type+').')
+  })
 }
 $('create').onclick=()=>{
   const id=token()
   sessionStorage.setItem('chessbot:'+id+':host','yes')
-  location.hash=id
+  history.replaceState(null,'','#'+id)
+  location.reload()
 }
 window.onhashchange=()=>location.reload()
 $('new').onclick=()=>{
   if (!connected || ended() || confirm('Покинуть текущую партию?')) location.href=location.pathname
 }
 $('local').onclick=()=>{local=true;$('home').hidden=true;render()}
-$('retry').onclick=()=>location.reload()
+$('retry').onclick=()=>{attempts=0;connect()}
+window.addEventListener('online',()=>{if (peer && !connected) $('retry').click()})
 $('copy').onclick=async()=>{
   try {await navigator.clipboard.writeText(location.href);$('copy').textContent='Ссылка скопирована'}
   catch {$('url').select();$('copy').textContent='Скопируйте выделенную ссылку'}
