@@ -1,5 +1,7 @@
 ![ChessBot PRO](docs/media/banner.png)
 
+**[Играть с другом в браузере](https://ulekpro100-glitch.github.io/ChessBot/)** · Создайте комнату, скопируйте ссылку и отправьте её другу. Создатель играет белыми. Оставьте вкладку открытой до конца партии. Для связи используется PeerJS, прямое соединение может раскрыть участникам IP друг друга. В некоторых сетях соединение блокируется.
+
 [![Release](https://img.shields.io/github/v/release/ulekpro100-glitch/ChessBot?style=flat-square&label=release&color=2ea44f)](https://github.com/ulekpro100-glitch/ChessBot/releases/latest)
 [![Platform](https://img.shields.io/badge/platform-Windows%20%7C%20Linux%20%7C%20macOS-4c8bf5?style=flat-square)](#установка)
 [![Python](https://img.shields.io/badge/python-3.10%2B-3776ab?style=flat-square&logo=python&logoColor=white)](#запуск-из-исходников)

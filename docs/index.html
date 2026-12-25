@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="ru">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>ChessBot · Партия с другом</title>
+<style>
+*{box-sizing:border-box}body{margin:auto;background:#0e151e;color:#eff5f8;font:16px/1.45 system-ui;max-width:1090px;padding:0 20px 30px}
+header,.row{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{height:80px;border-bottom:1px solid #293949;margin-bottom:24px}b{font-size:23px;letter-spacing:-.6px}
+em{color:#71e6c1;font:700 13px system-ui;background:#1a4143;padding:4px 8px;border-radius:6px;vertical-align:middle}
+main{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:26px;align-items:start}
+section{width:min(100%,max(400px,100vh - 220px));margin:auto}
+#board{display:grid;grid-template-columns:repeat(8,1fr);aspect-ratio:1;border-radius:10px;overflow:hidden;touch-action:manipulation}
+button,input{font:600 15px system-ui;border:none;border-radius:10px;padding:13px 15px;color:inherit;background:#253649;cursor:pointer}
+button:hover{filter:brightness(1.12)}button:disabled{opacity:.5;cursor:default}
+#board button{position:relative;background:#e6e9d5;padding:0;border-radius:0;color:#416861}
+#board .dark{background:#659289;color:#e6e9d5}svg{display:block;width:94%;margin:auto;pointer-events:none}
+#board .last{background:#c9d374}#board .dark.last{background:#94a942}#board .check{background:#ef7667}
+#board .selected{box-shadow:inset 0 0 0 4px #ffc453}
+#board .target:after{content:"";position:absolute;inset:36%;background:#102e4170;border-radius:50%}
+#board .capture:after{inset:3%;background:none;border:5px solid #17314477}
+small{position:absolute;font:bold clamp(9px,1vw,13px) system-ui;pointer-events:none}
+.rank{top:2%;left:5%}.file{bottom:1%;right:5%}
+.player{padding:10px 0;font-weight:650}.player span:before{content:"";display:inline-block;width:14px;height:14px;background:#fffdf2;border-radius:50%;margin-right:9px;vertical-align:-1px}
+.player.black span:before{background:#172439;border:1px solid #92aabd}
+aside,dialog{background:#17212d;border:1px solid #2c4052;border-radius:18px;padding:22px;color:inherit}
+h1{font-size:23px;margin:0 0 10px}p,footer{font-size:14px;color:#b1c1d1}footer{margin-top:15px}
+aside button,input{width:100%;margin:5px 0}.primary{background:#68e8c0;color:#0b2828}input{font-weight:400;background:#101923}
+hr{border:0;border-top:1px solid #314151;margin:20px 0}#moves{max-height:24vh;overflow:auto;margin-top:12px;font-variant-numeric:tabular-nums}
+#moves div{display:grid;grid-template-columns:35px 1fr 1fr;padding:6px 9px;border-radius:7px}#moves div:nth-child(odd){background:#202e3d}
+#moves span:first-child{color:#90a7ba}#state{color:#79e9c6;font-weight:650}
+dialog::backdrop{background:#030912ab}dialog button{margin:3px;font-size:23px}
+@media(max-width:760px){body{padding:0 12px 24px}main{display:block}header{height:60px;margin-bottom:6px}aside{margin-top:10px;padding:16px}section{width:100%}header button{padding:9px}b{font-size:20px}.player{padding:7px 0}h1{font-size:20px}}
+</style>
+<header><b>♞ ChessBot <em>WEB</em></b><button id="new">Новая партия</button></header>
+<main><section><div id="top" class="player row"></div><div id="board" aria-label="Шахматная доска"></div><div id="bottom" class="player row"></div></section>
+<aside><h1>Партия с другом</h1>
+<div id="state" role="status">Без таймера</div>
+<div id="home"><p>Создайте комнату и отправьте ссылку другу. Вы играете белыми.</p>
+<button id="create" class="primary">Создать комнату</button>
+<button id="local">Вдвоём на одном экране</button>
+<p>Для связи используется PeerJS. При прямом соединении участники могут видеть IP друг друга.</p></div>
+<div id="invite" hidden><p>Отправьте ссылку только другу. Оставьте вкладку открытой.</p><input readonly id="url" aria-label="Приглашение"><button class="primary" id="copy">Скопировать ссылку</button></div>
+<button id="retry" hidden>Подключиться снова</button>
+<div id="actions" hidden><button id="resign">Сдаться</button><button id="again" class="primary" hidden>Реванш</button></div>
+<hr><strong>История ходов</strong><div id="moves"></div>
+<footer>ChessBot · <a style="color:inherit" href="https://github.com/ulekpro100-glitch/ChessBot" target="_blank" rel="noopener">GitHub</a></footer>
+</aside></main>
+<dialog id="promotion">Превращение пешки<div></div></dialog>
+<script src="vendor/peerjs.min.js"></script><script type="module" src="game.js"></script>
+</html>
